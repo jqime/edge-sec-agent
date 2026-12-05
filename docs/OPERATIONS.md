@@ -105,11 +105,11 @@ El flujo de `scripts/update_safe.sh` incluye:
 
 1. lock (`flock`) para evitar concurrencia
 2. rechazo si el repo tiene cambios locales
-3. fetch/reset a un canal configurable (`EDGE_UPDATE_CHANNEL`, por defecto `stable`)
-4. backup previo
-5. validaciones (`compileall`, Ruff, Mypy, pytest)
-6. restart de solo `edge-sec-agent`
-7. health check post-update con rollback automático si falla
+3. consulta el canal remoto (`EDGE_UPDATE_CHANNEL`, por defecto `stable`) y rechaza divergencias locales
+4. ejecuta el backup de la versión desplegada antes de cambiar el checkout
+5. valida el commit candidato con `compileall`, Ruff, Mypy y pytest
+6. reinicia solo `edge-sec-agent` y verifica la salud de la API
+7. confirma el canal y registra el commit si la comprobación pasa. Si falla la validación, el reinicio o la salud, restaura el checkout anterior y reinicia esa versión si ya se había intentado reiniciar el servicio
 
 Protección adicional: `main/master` se bloquean salvo `EDGE_ALLOW_MAIN_UPDATE=1` explícito.
 
@@ -121,19 +121,15 @@ Backup:
 sudo /opt/edge-sec-agent/app/current/scripts/backup_state.sh
 ```
 
-Restore:
+Sigue el [runbook de recuperación](RECOVERY_RUNBOOK.md#5-restaurar-datos-persistentes)
+para detener el agente y el watchdog, restaurar la copia y reabrir el servicio.
 
-```bash
-sudo /opt/edge-sec-agent/app/current/scripts/restore_state.sh \
-  /opt/edge-sec-agent/backups/<timestamp>
-```
-
-Incluye SQLite + reportes, checksum SHA256 y verificación `PRAGMA integrity_check`.
+La copia de SQLite incluye las transacciones confirmadas en el WAL. El backup incorpora los informes, checksums SHA-256 y una verificación con `PRAGMA integrity_check`.
 
 ## Watchdog y observabilidad
 
-- `scripts/health_watchdog.sh` comprueba health endpoint, SQLite y puertos esperados.
-- Si falla, reinicia únicamente `edge-sec-agent` y registra causa.
+- `scripts/health_watchdog.sh` comprueba la ruta ligera `/livez`. El diagnóstico de SQLite y Ollama está en `/v1/global/health`.
+- Si falla, reinicia únicamente `edge-sec-agent` y registra el fallo.
 - `/metrics` exporta uptime, requests, errores HTTP, estado de Ollama, última actualización y commit.
 
 ## Firewall (IPv4 + IPv6)

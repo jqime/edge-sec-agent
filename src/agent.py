@@ -73,7 +73,7 @@ def _run_command(cmd: str, timeout: int = 10) -> str:
             check=True,
         )
         return r.stdout.strip() or r.stderr.strip() or "-"
-    except (subprocess.TimeoutExpired, OSError) as exc:
+    except (subprocess.SubprocessError, OSError) as exc:
         logger.debug("Comando falló (timeout=%s): %s — %s", timeout, cmd[:60], exc)
         return "-"
 
@@ -127,35 +127,35 @@ def _get_open_ports() -> list[str]:
     Devuelve lista ordenada de puertos como strings.
     """
     ports: set[str] = set()
-    for cmd in ["ss -tlnp 2>/dev/null", "netstat -tlnp 2>/dev/null"]:
-        try:
-            out = _run_command(cmd)
-            if out and out.strip() != "-":
-                for line in out.splitlines():
-                    if "LISTEN" in line:
-                        for token in line.split():
-                            if ":" in token:
-                                port = token.split(":")[-1]
-                                if port.isdigit():
-                                    ports.add(port)
-                if ports:
-                    return sorted(ports, key=int)
-        except (ValueError, TypeError) as exc:
-            logger.debug("Error parseando puertos desde %s: %s", cmd[:30], exc)
-    try:
-        with open("/proc/net/tcp", "r") as f:
-            for line in f.readlines()[1:]:
-                fields = line.strip().split()
-                if len(fields) >= 2:
-                    port_hex = fields[1].split(":")[-1]
-                    try:
-                        ports.add(str(int(port_hex, 16)))
-                    except (ValueError, IndexError):
-                        continue
+    for cmd, state_index, address_index in (
+        ("ss -Hltn", 0, 3),
+        ("netstat -tln", 5, 3),
+    ):
+        out = _run_command(cmd)
+        if out == "-":
+            continue
+        for line in out.splitlines():
+            fields = line.split()
+            if len(fields) <= max(state_index, address_index) or fields[state_index] != "LISTEN":
+                continue
+            port = fields[address_index].rsplit(":", 1)[-1]
+            if port.isdecimal():
+                ports.add(port)
         return sorted(ports, key=int)
-    except OSError as exc:
-        logger.warning("No se pudo leer /proc/net/tcp: %s", exc)
-        return []
+
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path, encoding="ascii") as stream:
+                next(stream, None)
+                for line in stream:
+                    fields = line.split()
+                    if len(fields) >= 4 and fields[3] == "0A":
+                        ports.add(str(int(fields[1].rsplit(":", 1)[-1], 16)))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            logger.warning("No se pudieron leer los puertos de %s: %s", path, exc)
+    return sorted(ports, key=int)
 
 
 def _get_temperature_c() -> float | None:

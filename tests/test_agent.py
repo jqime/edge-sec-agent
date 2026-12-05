@@ -1,4 +1,5 @@
 import os
+import subprocess
 import tempfile
 from unittest.mock import mock_open, patch
 
@@ -38,6 +39,17 @@ def _clean_env():
 
 # Importar agent DESPUÉS de los fixtures de entorno
 from src import agent
+
+
+def test_open_ports_falls_back_to_ipv4_and_ipv6_listeners():
+    ipv4 = "header\n0: 00000000:0016 00000000:0000 0A\n1: 00000000:ABCD 00000000:0000 01\n"
+    ipv6 = "header\n0: 00000000000000000000000000000000:01BB 0:0000 0A\n"
+    with (
+        patch("subprocess.run", side_effect=subprocess.CalledProcessError(127, "missing")),
+        patch("builtins.open", side_effect=[mock_open(read_data=value)() for value in (ipv4, ipv6)]),
+    ):
+        assert agent._get_open_ports() == ["22", "443"]
+
 
 # ── _compute_score ────────────────────────────────────────────────────────
 

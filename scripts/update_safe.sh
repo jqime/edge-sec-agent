@@ -44,65 +44,111 @@ if ! flock -n 9; then
   exit 1
 fi
 
-run_cmd() {
-  if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[DRY-RUN] $*"
-  else
-    "$@"
-  fi
-}
-
 if [[ -n "$(git_safe status --porcelain)" ]]; then
   echo "Repositorio con cambios locales. Abortando actualización segura." >&2
   exit 1
 fi
 
 OLD_SHA="$(git_safe rev-parse HEAD)"
+OLD_BRANCH="$(git_safe symbolic-ref --quiet --short HEAD || true)"
+REMOTE_REF="refs/remotes/origin/$CHANNEL"
 
-run_cmd git_safe fetch --prune origin
-if ! git_safe show-ref --verify --quiet "refs/remotes/origin/$CHANNEL"; then
-  echo "Canal remoto origin/$CHANNEL no existe." >&2
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  git_safe ls-remote --exit-code origin "refs/heads/$CHANNEL" >/dev/null
+  echo "[DRY-RUN] Respaldo, validación y actualización de $OLD_SHA desde origin/$CHANNEL"
+  exit 0
+fi
+
+git_safe fetch --prune origin
+NEW_SHA="$(git_safe rev-parse --verify "$REMOTE_REF^{commit}")"
+TARGET_SHA="$(git_safe rev-parse --verify "refs/heads/$CHANNEL" 2>/dev/null || true)"
+if [[ -n "$TARGET_SHA" ]] && ! git_safe merge-base --is-ancestor "$TARGET_SHA" "$NEW_SHA"; then
+  echo "El canal local $CHANNEL diverge de origin/$CHANNEL. Abortando actualización." >&2
   exit 1
 fi
 
-run_cmd git_safe checkout "$CHANNEL"
-run_cmd git_safe reset --hard "origin/$CHANNEL"
-
-run_cmd "$APP_DIR/scripts/backup_state.sh"
-
-if [[ "$DRY_RUN" -eq 0 ]]; then
-  timeout "$TIMEOUT_SEC" python3 -m compileall "$APP_DIR/src"
-  VENV_DIR="$INSTALL_ROOT/app/venv"
-  if [[ ! -x "$VENV_DIR/bin/ruff" || ! -x "$VENV_DIR/bin/mypy" || ! -x "$VENV_DIR/bin/pytest" ]]; then
-    echo "Entorno de validación incompleto: $VENV_DIR" >&2
-    git_safe reset --hard "$OLD_SHA" >/dev/null 2>&1
+VENV_DIR="$INSTALL_ROOT/app/venv"
+for tool in ruff mypy pytest; do
+  if [[ ! -x "$VENV_DIR/bin/$tool" ]]; then
+    echo "Entorno de validación incompleto: falta $VENV_DIR/bin/$tool" >&2
     exit 1
   fi
-  timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/ruff" check "$APP_DIR/src" "$APP_DIR/tests"
-  timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/mypy" "$APP_DIR/src" --ignore-missing-imports
-  timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/pytest" "$APP_DIR/tests" -q
-fi
+done
 
-run_cmd systemctl restart "$SERVICE_NAME"
+"$APP_DIR/scripts/backup_state.sh"
 
-if [[ "$DRY_RUN" -eq 0 ]]; then
-  if ! curl --fail --silent --show-error --max-time 10 "$HEALTH_URL" >/dev/null; then
-    echo "Health check post-update falló. Iniciando rollback a $OLD_SHA..." >&2
-    git_safe reset --hard "$OLD_SHA" >/dev/null 2>&1
-    run_cmd systemctl restart "$SERVICE_NAME" >/dev/null 2>&1
-    sleep 2
-    if curl --fail --silent --show-error --max-time 10 "$HEALTH_URL" >/dev/null; then
-      echo "Rollback completado: health check exitoso tras restauración a $OLD_SHA" >&2
-    else
-      echo "Rollback verificado: health check continúa fallando tras restauración a $OLD_SHA" >&2
+wait_for_health() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if curl --fail --silent --max-time 5 "$HEALTH_URL" >/dev/null; then
+      return 0
     fi
+    sleep 1
+  done
+  return 1
+}
+
+restart_attempted=0
+branch_updated=0
+metadata_tmp=""
+rollback() {
+  local status=$?
+  trap - EXIT INT TERM
+  if [[ -n "$metadata_tmp" ]]; then
+    rm -f -- "$metadata_tmp" || true
+  fi
+  if [[ "$status" -eq 0 ]]; then
+    return
+  fi
+
+  echo "Actualización fallida. Restaurando $OLD_SHA..." >&2
+  if ! git_safe checkout --detach "$OLD_SHA"; then
+    echo "No se pudo restaurar el checkout a $OLD_SHA" >&2
     exit 1
   fi
+  if [[ "$branch_updated" -eq 1 ]]; then
+    if [[ -n "$TARGET_SHA" ]]; then
+      git_safe branch --force "$CHANNEL" "$TARGET_SHA"
+    else
+      git_safe branch --delete --force "$CHANNEL"
+    fi
+  fi
+  if [[ -n "$OLD_BRANCH" ]]; then
+    git_safe checkout "$OLD_BRANCH"
+  fi
+  if [[ "$restart_attempted" -eq 1 ]]; then
+    if ! systemctl restart "$SERVICE_NAME" || ! wait_for_health; then
+      echo "Checkout restaurado; el servicio sigue sin pasar el control de salud." >&2
+      exit 1
+    fi
+  fi
+  echo "Rollback completado: $OLD_SHA" >&2
+  exit "$status"
+}
+trap rollback EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+git_safe checkout --detach "$NEW_SHA"
+timeout "$TIMEOUT_SEC" python3 -m compileall "$APP_DIR/src"
+timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/ruff" check "$APP_DIR/src" "$APP_DIR/tests"
+timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/mypy" "$APP_DIR/src" --ignore-missing-imports
+timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/pytest" "$APP_DIR/tests" -q
+
+restart_attempted=1
+systemctl restart "$SERVICE_NAME"
+if ! wait_for_health; then
+  echo "Falló el control de salud tras la actualización." >&2
+  exit 1
 fi
 
-if [[ "$DRY_RUN" -eq 0 ]]; then
-  mkdir -p "$INSTALL_ROOT/data"
-  printf '{"updated_at":"%s","channel":"%s","commit":"%s"}\n' "$(date -u +%FT%TZ)" "$CHANNEL" "$(git_safe rev-parse HEAD)" > "$INSTALL_ROOT/data/last_update.json"
-fi
-
-echo "Update seguro completado (canal=$CHANNEL, dry_run=$DRY_RUN)"
+mkdir -p "$INSTALL_ROOT/data"
+metadata_tmp="$(mktemp "$INSTALL_ROOT/data/.last_update.XXXXXXXX")"
+printf '{"updated_at":"%s","channel":"%s","commit":"%s"}\n' \
+  "$(date -u +%FT%TZ)" "$CHANNEL" "$NEW_SHA" > "$metadata_tmp"
+chmod 0644 "$metadata_tmp"
+git_safe checkout -B "$CHANNEL" "$NEW_SHA"
+branch_updated=1
+mv -f -- "$metadata_tmp" "$INSTALL_ROOT/data/last_update.json"
+trap - EXIT INT TERM
+echo "Update seguro completado (canal=$CHANNEL, commit=$NEW_SHA)"

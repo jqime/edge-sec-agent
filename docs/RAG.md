@@ -53,13 +53,13 @@ Variables de entorno:
 | `RAG_DB` | `/opt/edge-sec-agent-rag/cowrie_vec.db` | Base SQLite |
 | `OLLAMA_EMBED` | `nomic-embed-text` | Modelo de embeddings |
 | `RAG_LLM_MODEL` | `qwen2.5:1.5b` | Modelo de chat |
-| `RAG_TOP_K` | `0` | Fragmentos semánticos (0 = solo digest, más rápido) |
+| `RAG_TOP_K` | `0` | Fragmentos semánticos (0 = solo digest; máximo 5) |
 | `RAG_MAX_TOKENS` | `220` | Tope de tokens generados |
 
 ## Cómo funciona
 
-1. `ingest`: parsea `cowrie.json`, resume cada evento en una línea de texto, calcula su embedding con `nomic-embed-text` y lo guarda en una tabla `vec0` de `sqlite-vec`.
-2. `ask`: además de la búsqueda semántica opcional, construye un **digest determinista** (conteos por IP, logins exitosos y comandos) a partir de los eventos reales. El LLM responde basándose en ese digest y los fragmentos recuperados.
+1. `ingest` lee como máximo el último MiB de `cowrie.json` y conserva hasta 100 eventos recientes. Calcula sus embeddings sin incluir el campo de contraseña y reemplaza el índice en una sola transacción. Los índices anteriores requieren volver a ejecutar `ingest` para usar la búsqueda semántica.
+2. `ask`: además de la búsqueda semántica opcional, construye un **digest determinista** con conteos de la misma ventana y hasta diez ejemplos recientes por tipo de evento (acceso exitoso o comando). El LLM responde basándose en ese digest y los fragmentos recuperados.
 3. La respuesta se genera con `qwen2.5:1.5b` vía Ollama.
 
 ## Evidencia (2026-10-17)
