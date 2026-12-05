@@ -98,8 +98,7 @@ def test_health_watchdog_restart_path_is_safe_with_mock_restart(tmp_path: Path):
     mock_systemctl.chmod(0o755)
 
     env = os.environ.copy()
-    env["EDGE_HEALTH_URL"] = "http://127.0.0.1:9/unreachable"
-    env["EDGE_DB_PATH"] = str(tmp_path / "missing.db")
+    env["EDGE_LIVENESS_URL"] = "http://127.0.0.1:9/unreachable"
     env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
     env["MOCK_SYSTEMCTL_LOG"] = str(call_log)
     env.pop("EDGE_RESTART_CMD", None)

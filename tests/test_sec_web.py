@@ -49,6 +49,14 @@ def _stable_dependencies():
 # ── /v1/global/health ────────────────────────────────────────────────────
 
 
+def test_liveness_does_not_depend_on_ollama_or_sqlite(client):
+    with (
+        patch("src.sec_web._check_ollama", side_effect=AssertionError),
+        patch("src.sec_web._check_sqlite", side_effect=AssertionError),
+    ):
+        assert client.get("/livez").status_code == 200
+
+
 class TestHealth:
     @patch("src.sec_web._get_live_security_score", return_value=85)
     @patch("src.sec_web._get_cpu_temp", return_value=45.0)

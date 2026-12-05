@@ -15,6 +15,12 @@ paths:
             text/html:
               schema:
                 type: string
+  /livez:
+    get:
+      summary: Comprueba que el proceso HTTP responde
+      responses:
+        '200':
+          description: Proceso activo
   /v1/global/health:
     get:
       summary: Endpoint de Health Check
