@@ -1,102 +1,33 @@
-# Guía de instalación completa
+# Instalación en Orange Pi Zero 3 con DietPi
 
-## Hardware necesario
+El equipo de referencia tiene 4 GB de RAM y usa DietPi sobre Debian ARM64.
+Necesitas acceso administrativo, Git, conectividad y 2 GB libres para el
+bootstrap. Si administras el equipo por SSH, comprueba primero que tienes una
+vía de acceso compatible con la [política de firewall](OPERATIONS.md#firewall-ipv4--ipv6).
 
-- Orange Pi Zero 3 (1.5 GB RAM mínimo, recomendado 4 GB)
-- MicroSD ≥ 16 GB (clase 10 o superior)
-- Conexión ethernet o WiFi
-
-## 1. Sistema operativo
-
-Se usa **DietPi** (Debian 13, aarch64) por su bajo consumo de RAM comparado con Ubuntu.
-
-Descarga la imagen desde [dietpi.com](https://dietpi.com/#download) y flashea con Balena Etcher.
-
-## 2. Instalar Ollama
-
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-systemctl enable ollama
-systemctl start ollama
-```
-
-Verifica:
-
-```bash
-curl http://localhost:11434/api/tags
-```
-
-## 3. Descargar el modelo
-
-```bash
-# Recomendado para Orange Pi Zero 3 (equilibrio velocidad/calidad)
-ollama pull tinyllama:1.1b
-
-# Alternativa más rápida (menor calidad)
-ollama pull qwen2:0.5b
-
-# Alternativa más precisa (más lenta, necesita más RAM)
-ollama pull phi3:mini
-```
-
-## 4. Instalar el agente
+## Instalar y comprobar el agente
 
 ```bash
 git clone https://github.com/jqime/edge-sec-agent.git
 cd edge-sec-agent
+sudo ./scripts/bootstrap_debian_arm64.sh --channel stable
 ```
 
-El agente usa **solo la biblioteca estándar de Python 3** — no requiere `pip install` de nada.
-
-## 5. Primer uso
+El bootstrap crea el entorno virtual con Flask y Gunicorn, instala las unidades
+systemd y arranca el agente y el firewall. Comprueba el servicio en la placa.
 
 ```bash
-# Verificar que todo funciona
-python3 src/agent.py --status
-
-# Análisis de seguridad
-python3 src/agent.py --security
+systemctl is-active edge-sec-agent
+curl -sS http://127.0.0.1:5000/api/metrics
+curl -sS http://127.0.0.1:5000/v1/global/health
 ```
 
-## 6. Swap (recomendado)
+La ruta de salud devuelve un estado degradado si Ollama está ausente. Puedes
+seguir consultando las métricas y generando el informe de seguridad.
 
-Con modelos más grandes, añade swap para evitar OOM:
+## Componentes adicionales
 
-```bash
-fallocate -l 2G /swapfile
-chmod 600 /swapfile
-mkswap /swapfile
-swapon /swapfile
-echo '/swapfile none swap sw 0 0' >> /etc/fstab
-```
-
-## Troubleshooting
-
-### El agente se bloquea sin responder
-
-```bash
-systemctl restart ollama && sleep 25
-python3 src/agent.py "hola"
-```
-
-Causa: un `Ctrl+C` previo dejó una petición pendiente en Ollama.
-
-### El modelo tarda mucho en la primera respuesta
-
-Normal en CPU sin GPU. TinyLlama tarda ~18–30 s en cargarse la primera vez.
-Las siguientes llamadas son más rápidas (modelo en RAM).
-
-### `ModuleNotFoundError: requests`
-
-El agente v0.3+ usa `urllib` (stdlib). No necesita `requests`. Verifica que tienes la versión correcta:
-
-```bash
-head -3 src/agent.py
-# Debe mostrar: import urllib.request
-```
-
-### Ver logs de Ollama en tiempo real
-
-```bash
-journalctl -fu ollama
-```
+- Configura Nginx si vas a acceder a la API mediante HTTPS. El repositorio incluye [la configuración de referencia](../nginx_agent.conf).
+- Sigue [la guía de Cowrie](HONEYPOT.md) si quieres activar el sensor.
+- Instala Ollama como servicio local y sigue [la guía RAG](RAG.md) si quieres consultar los eventos de Cowrie en lenguaje natural. El RAG usa su propio entorno virtual.
+- Consulta el [manual de operaciones](OPERATIONS.md) para revisar el canal desplegado, gestionar systemd y recuperar una copia.

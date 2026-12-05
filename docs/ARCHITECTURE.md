@@ -1,56 +1,30 @@
 # Arquitectura y decisiones de diseño
 
-## Por qué urllib en lugar de requests
+## Servicio principal
 
-Durante el desarrollo se detectó que `requests` con `stream=True` se bloquea
-indefinidamente en Python 3.11 / urllib3 antiguo cuando Ollama tiene una
-petición previa pendiente (por `Ctrl+C`). El módulo `urllib.request` de la
-biblioteca estándar no tiene este problema y no añade dependencias externas.
+Nginx puede recibir solicitudes HTTPS y reenviarlas a Gunicorn en
+`127.0.0.1:5000`. Gunicorn ejecuta Flask bajo systemd como el usuario `edgesec`.
+La CLI y la API comparten los recolectores de métricas y la persistencia SQLite.
 
-## Por qué streaming
+Las rutas de chat llaman a `sec-agent --security`. El agente calcula una
+puntuación a partir de los fallos SSH, los puertos en escucha, la temperatura y
+la RAM, escribe la medición en SQLite y devuelve un informe. La API entrega ese
+informe como JSON en una sola respuesta.
 
-Sin streaming, el agente espera en silencio hasta 2 minutos. Con `stream=True`
-los tokens aparecen en tiempo real, lo que da feedback visual inmediato aunque
-el tiempo total sea el mismo.
+`/livez` comprueba si el proceso HTTP responde. `/v1/global/health` informa del
+hardware, Ollama y SQLite. `/metrics` expone datos para Prometheus y
+`/api/honeypot/summary` resume los eventos de Cowrie.
 
-## Por qué TinyLlama 1.1b
+## Análisis local de Cowrie
 
-| Modelo | RAM | Tokens/s (OPi Zero 3) | Calidad |
-|---|---|---|---|
-| qwen2:0.5b | ~400 MB | ~0.7 | Aceptable |
-| tinyllama:1.1b | ~637 MB | ~0.4 | Buena |
-| phi3:mini | ~2.2 GB | ~0.1 | Excelente |
+El [RAG de Cowrie](RAG.md) corre bajo demanda con un entorno Python separado.
+Lee los eventos recientes de Cowrie y genera un resumen con Ollama. Si se
+habilita la búsqueda semántica, usa `nomic-embed-text` y SQLite con
+`sqlite-vec`. El análisis se ejecuta en CPU y su latencia depende del tamaño
+del contexto y de la carga de la placa.
 
-TinyLlama es el punto de equilibrio para 4 GB RAM con otros servicios corriendo.
+## Despliegue
 
-## Flujo de una petición
-
-```
-usuario → agent.py
-              │
-              ├─ run_cmd(ss, free, hostname, lastb)  ← datos reales SO
-              │
-              ├─ construir prompt con contexto
-              │
-              └─ urllib.request.urlopen(stream=True)
-                          │
-                          ▼
-                    Ollama :11434
-                          │
-                    TinyLlama 1.1b (CPU)
-                          │
-                    tokens → stdout en tiempo real
-```
-
-## Por qué no Docker para el agente
-
-Los contenedores Docker en la Orange Pi Zero 3 añaden ~200 MB de RAM overhead.
-El agente corre directamente en el SO para minimizar uso de recursos. Ollama ya
-gestiona su propio ciclo de vida del modelo.
-
-## Decisiones pendientes
-
-- **v0.4:** ¿Demonio con `systemd` o bucle en `screen`? Se evaluará según
-  estabilidad de Ollama en operación continua.
-- **v0.5:** API REST — candidatos: `http.server` (stdlib) vs `FastAPI`
-  (dependencia externa).
+El despliegue de referencia en DietPi usa systemd y un entorno virtual Python.
+El [manual de operaciones](OPERATIONS.md) describe sus rutas, unidades,
+actualizaciones y copias de seguridad.

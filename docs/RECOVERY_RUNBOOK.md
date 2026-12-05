@@ -9,8 +9,8 @@
 ## 2) Clonar repositorio
 
 ```bash
-git clone https://github.com/jqime/edge-sec-agent.git /opt/edge-sec-agent/app/current
-cd /opt/edge-sec-agent/app/current
+git clone https://github.com/jqime/edge-sec-agent.git
+cd edge-sec-agent
 ```
 
 ## 3) Restaurar configuración/secrets fuera de Git
@@ -26,9 +26,21 @@ sudo ./scripts/bootstrap_debian_arm64.sh --channel stable
 
 ## 5) Restaurar datos persistentes
 
+En el layout estándar, selecciona el directorio real del backup y detén el
+watchdog y el agente antes de copiar los archivos. Si la actualización
+automática está activa, detenla durante la restauración.
+
 ```bash
-sudo ./scripts/restore_state.sh /opt/edge-sec-agent/backups/<timestamp>
+backup_dir=/opt/edge-sec-agent/backups/REEMPLAZAR_POR_EL_BACKUP
+sudo systemctl stop edge-sec-agent-health.timer edge-sec-agent-health.service
+sudo systemctl stop edge-sec-agent
+sudo /opt/edge-sec-agent/app/current/scripts/restore_state.sh "$backup_dir"
+sudo chown edgesec:edgesec /opt/edge-sec-agent/data/history.db
+sudo systemctl start edge-sec-agent edge-sec-agent-health.timer
 ```
+
+El comando `chown` corresponde a los backups que incluyen la base de datos.
+Ejecuta cada paso después de comprobar que el anterior terminó correctamente.
 
 ## 6) Validar salud y servicios
 
@@ -47,5 +59,6 @@ curl --fail --silent http://127.0.0.1:5000/metrics
 
 ## 8) Política de firewall
 
-Esta entrega **no aplica** cambios automáticos de firewall.
-Aplicar reglas sólo con procedimiento explícito, backup previo y rollback probado.
+El bootstrap activa la unidad de firewall. Antes de ejecutarlo, revisa la
+[política de ingreso](OPERATIONS.md#firewall-ipv4--ipv6) y confirma que puedes
+administrar el equipo por la vía prevista o desde la consola local.

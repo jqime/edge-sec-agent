@@ -292,6 +292,11 @@ def _honeypot_summary() -> dict[str, Any]:
     return _cached("honeypot_summary", 30, _loader)
 
 
+@app.route("/livez")
+def liveness() -> tuple[Response, int]:
+    return jsonify({"status": "ok"}), 200
+
+
 @app.route("/v1/global/health")
 def health() -> tuple[Response, int]:
     """

@@ -28,6 +28,7 @@ import json
 import os
 import sqlite3
 import sys
+from collections import deque
 from pathlib import Path
 
 import ollama
@@ -36,7 +37,10 @@ import sqlite_vec
 _DEFAULT_COWRIE_LOG = "/opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json"
 _DEFAULT_DB = "/opt/edge-sec-agent-rag/cowrie_vec.db"
 _EMBED_DIM = 768
-_FIELDS = ("eventid", "src_ip", "username", "password", "input", "version", "timestamp")
+_INDEX_VERSION = 1
+_EVENT_LIMIT = 100
+_LOG_READ_LIMIT = 1024 * 1024
+_FIELD_LIMIT = 160
 
 
 def _env(name: str, default: str) -> str:
@@ -69,32 +73,40 @@ def recreate_schema(db: sqlite3.Connection) -> None:
         "embedding float[768], "
         "+eventid text, +src_ip text, +ts text, +content text)"
     )
-    db.commit()
 
 
 def read_events(path: str) -> list[dict]:
-    events: list[dict] = []
+    events: deque[dict] = deque(maxlen=_EVENT_LIMIT)
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
+        with open(path, "rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - _LOG_READ_LIMIT))
+            tail = fh.read(_LOG_READ_LIMIT)
+            if size > _LOG_READ_LIMIT:
+                tail = tail.partition(b"\n")[2]
+            for line in tail.decode("utf-8", errors="replace").splitlines():
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    events.append(json.loads(line))
+                    event = json.loads(line)
+                    if isinstance(event, dict):
+                        events.append(event)
                 except ValueError:
                     continue
     except FileNotFoundError:
         sys.exit(f"[rag_query][ERROR] log no encontrado: {path}")
-    return events
+    return list(events)
 
 
 def event_to_text(event: dict) -> str:
-    parts = [f"[{event.get('timestamp', '?')}] {event.get('eventid', '?')}"]
-    for field in ("src_ip", "username", "password", "input", "version"):
+    timestamp = str(event.get("timestamp", "?"))[:_FIELD_LIMIT]
+    event_id = str(event.get("eventid", "?"))[:_FIELD_LIMIT]
+    parts = [f"[{timestamp}] {event_id}"]
+    for field in ("src_ip", "username", "input", "version"):
         value = event.get(field)
         if value:
-            parts.append(f"{field}={value}")
+            parts.append(f"{field}={str(value)[:_FIELD_LIMIT]}")
     return " ".join(parts)
 
 
@@ -110,26 +122,30 @@ def cmd_ingest(_args: argparse.Namespace) -> None:
     if not events:
         sys.exit(f"[rag_query] sin eventos en {path}")
     db = connect_db()
-    recreate_schema(db)
-    indexed = 0
-    for event in events:
-        text = event_to_text(event)
-        if not text.strip():
-            continue
-        vector = embed(text)
-        db.execute(
-            "INSERT INTO events(embedding, eventid, src_ip, ts, content) VALUES (?, ?, ?, ?, ?)",
-            (
-                sqlite_vec.serialize_float32(vector),
-                str(event.get("eventid", "")),
-                str(event.get("src_ip", "")),
-                str(event.get("timestamp", "")),
-                text,
-            ),
-        )
-        indexed += 1
-    db.commit()
-    db.close()
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        recreate_schema(db)
+        indexed = 0
+        for event in events:
+            text = event_to_text(event)
+            if not text.strip():
+                continue
+            vector = embed(text)
+            db.execute(
+                "INSERT INTO events(embedding, eventid, src_ip, ts, content) VALUES (?, ?, ?, ?, ?)",
+                (
+                    sqlite_vec.serialize_float32(vector),
+                    str(event.get("eventid", "")),
+                    str(event.get("src_ip", "")),
+                    str(event.get("timestamp", "")),
+                    text,
+                ),
+            )
+            indexed += 1
+        db.execute(f"PRAGMA user_version = {_INDEX_VERSION}")
+        db.commit()
+    finally:
+        db.close()
     print(f"[rag_query] indexados {indexed} eventos de {path}")
 
 
@@ -146,53 +162,50 @@ def cmd_stats(_args: argparse.Namespace) -> None:
 def build_digest(events: list[dict]) -> str:
     ip_counts: dict[str, int] = {}
     for event in events:
-        ip = str(event.get("src_ip", "?"))
+        ip = str(event.get("src_ip", "?"))[:45]
         ip_counts[ip] = ip_counts.get(ip, 0) + 1
     lines = ["RESUMEN REAL DEL HONEYPOT:"]
     lines.append("Eventos por IP: " + ", ".join(f"{ip}={c}" for ip, c in sorted(ip_counts.items())))
-    logins = [e for e in events if e.get("eventid") == "cowrie.login.success"]
-    if logins:
-        lines.append("Logins exitosos:")
-        for e in logins:
-            lines.append(
-                f"  - {e.get('timestamp')} ip={e.get('src_ip')} "
-                f"user={e.get('username')} pass={e.get('password')}"
-            )
-    commands = [e for e in events if e.get("eventid") == "cowrie.command.input"]
-    if commands:
-        lines.append("Comandos ejecutados:")
-        for e in commands:
-            lines.append(f"  - {e.get('timestamp')} ip={e.get('src_ip')} input={e.get('input')}")
+    for event_id, label in (
+        ("cowrie.login.success", "Logins exitosos"),
+        ("cowrie.command.input", "Comandos ejecutados"),
+    ):
+        matching = [event for event in events if event.get("eventid") == event_id]
+        if matching:
+            lines.append(f"{label} ({len(matching)}; hasta 10 recientes):")
+            lines.extend(f"  - {event_to_text(event)}" for event in matching[-10:])
     return "\n".join(lines)
 
 
 def retrieve(question: str, k: int) -> list[str]:
     db = connect_db()
     try:
+        if db.execute("PRAGMA user_version").fetchone()[0] != _INDEX_VERSION:
+            sys.exit("[rag_query][ERROR] índice sin actualizar; ejecuta 'ingest'")
         rows = db.execute(
             "SELECT eventid, src_ip, ts, content, distance FROM events "
             "WHERE embedding MATCH ? ORDER BY distance LIMIT ?",
             (sqlite_vec.serialize_float32(embed(question)), k),
         ).fetchall()
     except sqlite3.OperationalError as exc:
-        db.close()
         sys.exit(f"[rag_query][ERROR] índice vacío o inválido ({exc}); ejecuta 'ingest'")
-    db.close()
+    finally:
+        db.close()
     return [row[3] for row in rows]
 
 
 def cmd_ask(args: argparse.Namespace) -> None:
     question = args.question
-    k = int(_env("RAG_TOP_K", "0"))
+    k = max(0, min(5, int(_env("RAG_TOP_K", "0"))))
     events = read_events(_log_path())
+    if not events and k == 0:
+        sys.exit("[rag_query] sin eventos recientes en el log")
     digest = build_digest(events)
     contexts = retrieve(question, k) if k > 0 else []
-    if not contexts and not digest.strip():
-        sys.exit("[rag_query] sin datos; ejecuta 'ingest' primero")
     model = _env("RAG_LLM_MODEL", "qwen2.5:1.5b")
     system = (
         "Eres un analista de ciberseguridad. Responde en español, en un máximo de 4 frases, "
-        "usando SOLO el RESUMEN y los fragmentos. Enumera TODAS las IPs y TODOS los comandos "
+        "usando SOLO el RESUMEN y los fragmentos. Enumera las IPs y los comandos "
         "relevantes que aparezcan. Si no hay datos suficientes, dilo. No inventes nada."
     )
     user = (

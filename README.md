@@ -2,7 +2,7 @@
 
 # Edge Security Agent
 
-**Autonomous perimeter security and DevSecOps observability for ARM64 edge devices**
+**Self-hosted security monitoring and perimeter hardening for ARM64 edge devices**
 
 [![CI](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml)
 ![Release](https://img.shields.io/badge/release-v1.2.0-blue)
@@ -15,13 +15,13 @@
 ## What it is
 
 **Edge Security Agent** is a self-hosted security appliance for low-resource
-ARM64 nodes. It was built for an Orange Pi Zero 3 running Debian 13 and
+ARM64 nodes. It was built for an Orange Pi Zero 3 with 4 GB RAM running DietPi (Debian 13) and
 combines perimeter hardening, local AI, intrusion detection, honeypot telemetry,
 backup, health monitoring and safe updates on a single device.
 
 It is designed to keep operational data and inference on the node: the
-administration plane does not require a cloud service and Ollama runs a local
-model for security reporting. External integrations are optional.
+administration plane runs locally. The optional Cowrie analysis CLI uses Ollama
+for local inference.
 
 ## Why it exists
 
@@ -37,8 +37,8 @@ The implementation addresses four problems:
   Fail2Ban bans and honeypot events.
 - **Operational resilience:** verify health, create backups and roll back unsafe
   updates.
-- **Local decision support:** generate security reports through a local LLM
-  without sending device data to the cloud.
+- **Local decision support:** generate security reports from system measurements and
+  scoring rules, with optional local AI summaries of Cowrie logs.
 
 ## Implemented capabilities
 
@@ -68,8 +68,9 @@ The implementation addresses four problems:
 
 ### Local edge AI
 
-- Ollama on loopback, with `tinyllama:1.1b` for the production security report.
-- OpenAI-shaped `/v1/models` and `/v1/chat/completions` endpoints.
+- Optional Ollama on loopback for Cowrie log analysis with `qwen2.5:1.5b`.
+- OpenAI-shaped model discovery and a JSON report endpoint. Chat requests
+  return the current security report and support a single non-streaming response.
 - Legacy `/ask` compatibility.
 - Isolated Cowrie RAG CLI using `nomic-embed-text` and `sqlite-vec`.
 - No PyTorch dependency in the RAG environment.
@@ -144,6 +145,10 @@ for this project:
 | RAG | CLI Phase 2 completed and validated |
 | Automatic updates | Implemented but disabled by default |
 
+These observations describe the reference installation. Check the commit in
+`/opt/edge-sec-agent/app/current` before using features documented on another
+branch.
+
 The public Internet honeypot sensor is not enabled by default. Captured
 Tailscale and local events prove the sensor works, but they are not evidence of
 public Internet attacks. Real public capture would require an explicit router
@@ -154,11 +159,11 @@ port-forwarding decision.
 ### Requirements
 
 - Orange Pi Zero 3 or compatible ARM64 Debian 13 system.
-- Minimum 450 MB available memory and 2 GB free disk space for the bootstrap.
+- The bootstrap checks for approximately 450 MB of total RAM and 2 GB of free disk space. The optional RAG workflow was tested separately on the 4 GB model.
 - Root access for initial service installation.
 - Debian/DietPi compatibility.
 - Optional Tailscale for remote administration.
-- Optional Ollama for local AI reports.
+- Optional Ollama for Cowrie log analysis. The global health endpoint reports a degraded state when Ollama is unavailable.
 
 ### One-command bootstrap
 
@@ -169,7 +174,8 @@ curl -fsSL https://raw.githubusercontent.com/jqime/edge-sec-agent/main/install.s
 
 The bootstrap clones the selected channel, creates the `edgesec` service user,
 prepares persistent directories, creates the application virtual environment,
-installs systemd units and activates the core services.
+installs systemd units and starts the agent and firewall. Nginx, Tailscale,
+Fail2Ban, Cowrie and Ollama are configured separately. See the [DietPi setup guide](docs/SETUP.md).
 
 ### Manual bootstrap
 
@@ -198,18 +204,19 @@ systemctl list-timers --all | grep edge
 journalctl -u edge-sec-agent -f
 ```
 
-The public API is also served through Nginx on port `8443` and requires Basic
-Authentication.
+When the supplied native Nginx configuration is installed, clients can reach
+the API over TLS on port `8443` using Basic Authentication.
 
 ## API surface
 
 | Endpoint | Method | Purpose |
 |---|---|---|
+| `/livez` | `GET` | Lightweight HTTP process check used by the watchdog |
 | `/v1/global/health` | `GET` | Dependencies, temperature, RAM, uptime and health state |
 | `/api/metrics` | `GET` | Live security score and infrastructure metrics |
 | `/metrics` | `GET` | Prometheus text exposition |
 | `/v1/models` | `GET` | OpenAI-shaped model discovery |
-| `/v1/chat/completions` | `POST` | Security report compatible with OpenAI clients |
+| `/v1/chat/completions` | `POST` | Security report in an OpenAI-shaped JSON envelope |
 | `/ask` | `POST` | Legacy security report endpoint |
 | `/api/honeypot/summary` | `GET` | Aggregate Cowrie counts and source IPs |
 
@@ -249,14 +256,11 @@ sudo /opt/edge-sec-agent/app/current/scripts/backup_state.sh
 
 ### Restore
 
-```bash
-sudo /opt/edge-sec-agent/app/current/scripts/restore_state.sh \
-  /opt/edge-sec-agent/backups/<timestamp>
-```
-
-Backups include SQLite data, reports, a manifest and SHA-256 checksums. SQLite
-copies are checked with `PRAGMA integrity_check` before they are considered
-valid.
+Backups include SQLite data, reports, a manifest and SHA-256 checksums. The
+SQLite snapshot includes committed WAL transactions and passes
+`PRAGMA integrity_check` before publication. Follow the
+[recovery runbook](docs/RECOVERY_RUNBOOK.md#5-restaurar-datos-persistentes) to
+pause the agent and watchdog, restore the files and restart the service.
 
 ### Opt-in safe updates
 
@@ -267,8 +271,9 @@ sudo systemctl enable --now edge-sec-agent-update.timer
 ```
 
 The updater rejects dirty local repositories, locks concurrent executions,
-backs up before changing the checkout, runs validation, restarts only the agent,
-checks health and restores the previous commit when the service fails.
+creates a backup before changing the checkout and validates the target commit.
+If validation, restart or the health check fails, it restores the prior checkout
+and restarts the previous version if a service restart was attempted.
 
 ## Development and testing
 
@@ -281,7 +286,7 @@ python3 -m venv .venv
 .venv/bin/ruff check src/ tests/
 .venv/bin/mypy src/ --ignore-missing-imports
 python3 -m compileall src/
-bash -n scripts/*.sh install.sh
+(for script in scripts/*.sh install.sh; do bash -n "$script" || exit; done)
 ```
 
 To install commit checks locally:
@@ -320,8 +325,8 @@ agent binary with isolated database and report paths.
 The prioritized backlog is documented in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 The next safe improvements are:
 
-1. Merge and validate the reproducible bootstrap change in CI.
-2. Add pre-commit secret and static-analysis enforcement.
+1. Rehearse installation and recovery on a fresh DietPi image.
+2. Measure RAG memory, temperature and latency under load on the 4 GB board.
 3. Add contract tests for `docs/api_spec.yaml`.
 4. Expand integration coverage beyond the chat report path.
 5. Add Telegram threshold alerts for temperature, RAM and security score.
