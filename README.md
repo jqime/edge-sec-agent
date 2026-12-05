@@ -5,7 +5,7 @@
 **Self-hosted security monitoring and perimeter hardening for ARM64 edge devices**
 
 [![CI](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml)
-![Release](https://img.shields.io/badge/release-v1.2.0-blue)
+![Release](https://img.shields.io/github/v/release/jqime/edge-sec-agent)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Platform](https://img.shields.io/badge/platform-ARM64%20%7C%20Debian%2013-lightgrey)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -277,6 +277,11 @@ and restarts the previous version if a service restart was attempted.
 
 ## Development and testing
 
+The API and development tests run on Linux with Python 3.11 or newer. ARM64 and
+systemd are required for the DietPi deployment, while Ollama is optional for
+local development.
+
+
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
@@ -288,6 +293,17 @@ python3 -m venv .venv
 python3 -m compileall src/
 (for script in scripts/*.sh install.sh; do bash -n "$script" || exit; done)
 ```
+
+To start the API with an isolated development database, run from the checkout:
+
+```bash
+demo_dir=$(mktemp -d)
+EDGE_DB_PATH="$demo_dir/history.db" .venv/bin/gunicorn --bind 127.0.0.1:5000 wsgi:app
+```
+
+From another terminal, use `curl --fail http://127.0.0.1:5000/readyz` to verify
+SQLite and `curl --fail http://127.0.0.1:5000/v1/models` to verify the API.
+Stop Gunicorn with Ctrl+C when finished.
 
 To install commit checks locally:
 

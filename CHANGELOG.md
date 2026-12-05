@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0] - 2026-12-05
+
+- Add SQLite readiness independent of Ollama and storage metrics.
+- Verify SQLite backup integrity, preserve WAL data, and roll back failed updates.
+- Record the previous commit after a successful update and test failure paths.
+- Document local startup, recovery verification, and vulnerability reporting.
+
 ## [1.2.0] - 2026-11-20
 
 ### Added
