@@ -144,8 +144,8 @@ fi
 
 mkdir -p "$INSTALL_ROOT/data"
 metadata_tmp="$(mktemp "$INSTALL_ROOT/data/.last_update.XXXXXXXX")"
-printf '{"updated_at":"%s","channel":"%s","commit":"%s"}\n' \
-  "$(date -u +%FT%TZ)" "$CHANNEL" "$NEW_SHA" > "$metadata_tmp"
+printf '{"updated_at":"%s","channel":"%s","commit":"%s","previous_commit":"%s"}\n' \
+  "$(date -u +%FT%TZ)" "$CHANNEL" "$NEW_SHA" "$OLD_SHA" > "$metadata_tmp"
 chmod 0644 "$metadata_tmp"
 git_safe checkout -B "$CHANNEL" "$NEW_SHA"
 branch_updated=1

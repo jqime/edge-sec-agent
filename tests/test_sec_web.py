@@ -32,6 +32,7 @@ def client():
 
 @pytest.fixture(autouse=True)
 def _stable_dependencies():
+    sqlite_probe = src.sec_web._check_sqlite
     with (
         patch("src.sec_web._check_ollama", return_value={"ok": True, "latency_ms": 1.0}),
         patch(
@@ -43,7 +44,7 @@ def _stable_dependencies():
             return_value={"updated_at": None, "commit": "abc", "channel": "stable"},
         ),
     ):
-        yield
+        yield sqlite_probe
 
 
 # ── /v1/global/health ────────────────────────────────────────────────────
@@ -342,3 +343,27 @@ def test_bootstrap_no_ls_route():
     assert "git ls-route" not in content, (
         "bootstrap_debian_arm64.sh usa 'git ls-route', comando que no existe"
     )
+
+
+@pytest.mark.parametrize("sqlite_ok", [True, False])
+def test_readiness_uses_sqlite_without_contacting_ollama(client, sqlite_ok):
+    with (
+        patch("src.sec_web._check_ollama", side_effect=AssertionError),
+        patch("src.sec_web._check_sqlite", return_value={"ok": sqlite_ok}),
+    ):
+        response = client.get("/readyz")
+    assert response.status_code == (200 if sqlite_ok else 503)
+    assert response.get_json()["sqlite_ok"] is sqlite_ok
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_sqlite_probe_rejects_bad_database_without_creating_one(
+    tmp_path, monkeypatch, exists, _stable_dependencies
+):
+    path = tmp_path / "history.db"
+    if exists:
+        path.write_bytes(b"not a database")
+    monkeypatch.setenv("EDGE_DB_PATH", str(path))
+    with patch("src.sec_web._cached", side_effect=lambda name, ttl, loader: loader()):
+        assert _stable_dependencies()["ok"] is False
+    assert path.exists() is exists

@@ -216,3 +216,26 @@ Notas:
     python-version: '3.11'
     architecture: 'arm64'
 ```
+
+## Disponibilidad y capacidad
+
+- `/livez` confirma que el proceso responde. Es la comprobación del watchdog.
+- `/readyz` comprueba SQLite en modo de solo lectura y devuelve 503 si la base
+  falta o falla su comprobación. Puede tardar hasta 30 segundos en reflejar un
+  cambio por la caché del diagnóstico.
+- `/v1/global/health` conserva el diagnóstico de hardware y dependencias,
+  incluido Ollama. `/metrics` expone el espacio disponible, el tamaño del
+  archivo principal de SQLite, la latencia observada y el commit desplegado.
+- Para establecer una línea base de 24 horas, recopila `/metrics` cada minuto
+  con Prometheus, junto con el uso de memoria por unidad de systemd. Compara
+  temperatura, latencia y crecimiento de SQLite antes y durante una inferencia.
+- El inventario y los informes locales siguen disponibles cuando cae la red.
+  Comprueba esa propiedad en una instalación de ensayo antes de depender de
+  ella. El envío remoto duradero requiere un destino y una política de retención.
+
+Antes de desplegar desde `stable`, verifica los checksums de la copia en su
+directorio con `sha256sum -c SHA256SUMS`. Copia `history.db` a una ruta temporal,
+ejecuta `PRAGMA integrity_check` sobre esa copia y comprueba el historial de
+métricas. Tras el despliegue registra el commit anterior, el nuevo y el estado
+de los tres endpoints. El actualizador registra ambos commits para las
+actualizaciones nuevas en `data/last_update.json`.
