@@ -71,7 +71,7 @@ def _track_request_metrics(resp: Response) -> Response:
 
 
 def _cached(name: str, ttl_seconds: int, loader: Any) -> dict[str, Any]:
-    now = time.time()
+    now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(name)
         if hit and now - hit[0] < ttl_seconds:
@@ -225,6 +225,16 @@ def _get_live_security_score() -> int | None:
         return None
 
 
+def _security_sample() -> dict[str, Any]:
+    def load() -> dict[str, Any]:
+        score = _get_live_security_score()
+        if score is None:
+            score = (get_latest() or {}).get("score")
+        return {"score": score, "banned": _get_fail2ban_banned_ips()}
+
+    return _cached("security_sample", 5, load)
+
+
 def _honeypot_summary() -> dict[str, Any]:
     """Lee eventos Cowrie agregados sin exponer credenciales ni texto de comandos."""
 
@@ -310,10 +320,9 @@ def health() -> tuple[Response, int]:
     temp = _get_cpu_temp()
     ram = _get_ram_percent()
     uptime = _get_uptime_seconds()
-    banned = _get_fail2ban_banned_ips()
-    latest = get_latest()
-    live_score = _get_live_security_score()
-    security_score = live_score if live_score is not None else (latest or {}).get("score")
+    sample = _security_sample()
+    security_score = sample["score"]
+    banned = sample["banned"]
     ollama = _check_ollama()
     sqlite_status = _check_sqlite()
 
@@ -369,13 +378,9 @@ def prometheus_metrics() -> Response:
     """Endpoint Prometheus con temperatura, RAM, score y banned IPs."""
     temp = _get_cpu_temp()
     ram = _get_ram_percent()
-    live_score = _get_live_security_score()
-    if live_score is not None:
-        score = live_score
-    else:
-        latest = get_latest()
-        score = (latest or {}).get("score", 0) or 0
-    banned = _get_fail2ban_banned_ips()
+    sample = _security_sample()
+    score = sample["score"] or 0
+    banned = sample["banned"]
     ollama = _check_ollama()
     update = _last_update_info()
     with _stats_lock:

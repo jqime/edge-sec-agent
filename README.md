@@ -12,33 +12,15 @@
 
 </div>
 
-## What it is
+Edge Security Agent monitors Linux security events on a single ARM64 node. The
+reference installation runs on an Orange Pi Zero 3 with 4 GB RAM and DietPi.
+Operators can inspect SSH failures and listening ports, query health and metrics,
+and recover SQLite history from verified backups. Optional Cowrie and Ollama
+components support local honeypot analysis.
 
-**Edge Security Agent** is a self-hosted security appliance for low-resource
-ARM64 nodes. It was built for an Orange Pi Zero 3 with 4 GB RAM running DietPi (Debian 13) and
-combines perimeter hardening, local AI, intrusion detection, honeypot telemetry,
-backup, health monitoring and safe updates on a single device.
-
-It is designed to keep operational data and inference on the node: the
-administration plane runs locally. The optional Cowrie analysis CLI uses Ollama
-for local inference.
-
-## Why it exists
-
-A conventional microservice or cloud security platform is too expensive for a
-small edge node. This project provides practical, auditable control over a
-homelab or laboratory perimeter while remaining maintainable under constrained
-CPU and RAM.
-
-The implementation addresses four problems:
-
-- **Perimeter exposure:** restrict management and administrative ports.
-- **Incident visibility:** collect security scores, failed SSH attempts,
-  Fail2Ban bans and honeypot events.
-- **Operational resilience:** verify health, create backups and roll back unsafe
-  updates.
-- **Local decision support:** generate security reports from system measurements and
-  scoring rules, with optional local AI summaries of Cowrie logs.
+For a first installation, follow [Quick start](#quick-start). To run the API
+against a temporary database on a development machine, see
+[Development and testing](#development-and-testing).
 
 ## Implemented capabilities
 
@@ -128,7 +110,7 @@ Tailscale tailnet
 The complete documented topology is in
 [`docs/architecture.txt`](docs/architecture.txt).
 
-## Honesty about deployment status
+## Reference deployment
 
 The following points are based on the device and repository evidence collected
 for this project:
@@ -211,6 +193,7 @@ the API over TLS on port `8443` using Basic Authentication.
 
 | Endpoint | Method | Purpose |
 |---|---|---|
+| `/readyz` | `GET` | SQLite readiness, independent of Ollama (200 or 503) |
 | `/livez` | `GET` | Lightweight HTTP process check used by the watchdog |
 | `/v1/global/health` | `GET` | Dependencies, temperature, RAM, uptime and health state |
 | `/api/metrics` | `GET` | Live security score and infrastructure metrics |
@@ -223,6 +206,9 @@ the API over TLS on port `8443` using Basic Authentication.
 The honeypot summary intentionally excludes usernames, passwords and command
 payloads. The OpenAPI contract is maintained in
 [`docs/api_spec.yaml`](docs/api_spec.yaml).
+
+The health and Prometheus endpoints share a five-second sample of the security
+score and Fail2Ban count per worker. Request counters update on each response.
 
 ## Operations
 

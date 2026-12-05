@@ -32,6 +32,7 @@ def client():
 
 @pytest.fixture(autouse=True)
 def _stable_dependencies():
+    src.sec_web._cache.clear()
     sqlite_probe = src.sec_web._check_sqlite
     with (
         patch("src.sec_web._check_ollama", return_value={"ok": True, "latency_ms": 1.0}),
@@ -367,3 +368,15 @@ def test_sqlite_probe_rejects_bad_database_without_creating_one(
     with patch("src.sec_web._cached", side_effect=lambda name, ttl, loader: loader()):
         assert _stable_dependencies()["ok"] is False
     assert path.exists() is exists
+
+
+def test_metrics_and_health_reuse_security_sample(client):
+    with (
+        patch("src.sec_web._get_live_security_score", return_value=80) as score,
+        patch("src.sec_web._get_fail2ban_banned_ips", return_value=2) as banned,
+        patch("src.sec_web.get_latest", side_effect=AssertionError),
+    ):
+        assert client.get("/metrics").status_code == 200
+        assert client.get("/v1/global/health").get_json()["security_score"] == 80
+        score.assert_called_once()
+        banned.assert_called_once()
