@@ -131,6 +131,17 @@ def test_health_watchdog_collects_metric_as_service_user(tmp_path: Path):
     )
     mock_runuser.chmod(0o755)
 
+    # Keep the test independent of real sockets and host services.
+    for name, body in {
+        "curl": "exit 0",
+        "ss": "echo 'LISTEN 0 128 127.0.0.1:5000 0.0.0.0:*'",
+        "logger": "exit 0",
+        "systemctl": "echo 'unexpected service restart' >&2; exit 99",
+    }.items():
+        mock = bin_dir / name
+        mock.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+        mock.chmod(0o755)
+
     sec_agent = tmp_path / "sec-agent"
     sec_agent.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     sec_agent.chmod(0o755)
@@ -140,7 +151,6 @@ def test_health_watchdog_collects_metric_as_service_user(tmp_path: Path):
     env["EDGE_SEC_AGENT_SCRIPT"] = str(sec_agent)
     env["EDGE_DB_PATH"] = str(tmp_path / "history.db")
     env["EDGE_REPORTS_DIR"] = str(tmp_path / "reports")
-    env["EDGE_HEALTH_URL"] = "http://127.0.0.1:9/unreachable"
     env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
     env["MOCK_RUNUSER_LOG"] = str(call_log)
 
