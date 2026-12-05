@@ -1,3 +1,5 @@
+import fcntl
+import json
 import os
 import sqlite3
 import subprocess
@@ -186,8 +188,65 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
     assert (result.returncode != 0) == bool(failure), result.stderr
     metadata = tmp_path / "data/last_update.json"
     assert metadata.exists() == (not failure)
+    if not failure:
+        update = json.loads(metadata.read_text())
+        assert (update["previous_commit"], update["commit"]) == (old_sha, new_sha)
     restarts = tmp_path / "restarts"
     if failure in ("restart", "health"):
         assert restarts.read_text().splitlines() == [new_sha, old_sha]
     elif failure:
         assert not restarts.exists()
+
+
+def test_corrupt_database_does_not_publish_backup(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "history.db").write_bytes(b"not a database")
+    result = subprocess.run(
+        [str(_repo_root() / "scripts/backup_state.sh")],
+        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert list((tmp_path / "backups").iterdir()) == []
+
+
+def test_update_rejects_concurrent_lock_holder(tmp_path):
+    app = tmp_path / "app/current"
+    (app / ".git").mkdir(parents=True)
+    with (tmp_path / "update.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = subprocess.run(
+            [str(_repo_root() / "scripts/update_safe.sh"), "--dry-run"],
+            env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    assert result.returncode != 0
+    assert "Ya hay una actualización en curso" in result.stderr
+
+
+def test_backup_cleans_staging_when_archive_cannot_be_written(tmp_path):
+    (tmp_path / "reports").mkdir()
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    tar = tools / "tar"
+    tar.write_text("#!/bin/sh\necho 'No space left on device' >&2\nexit 2\n")
+    tar.chmod(0o755)
+    result = subprocess.run(
+        [str(_repo_root() / "scripts/backup_state.sh")],
+        env={
+            **os.environ,
+            "EDGE_INSTALL_ROOT": str(tmp_path),
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "No space left on device" in result.stderr
+    assert list((tmp_path / "backups").iterdir()) == []

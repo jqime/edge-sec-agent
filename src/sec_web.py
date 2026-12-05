@@ -14,10 +14,12 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import threading
 import time
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,7 +35,7 @@ from src.agent import (
     _get_ram_usage_percent,
     _get_temperature_c,
 )
-from src.database import get_latest
+from src.database import DB_PATH, get_latest
 
 # Ruta derivada de forma relativa al modulo (no hardcodeada /root/...)
 _SCRIPT_DIR = str(Path(__file__).resolve().parent.parent / "scripts")
@@ -165,17 +167,11 @@ def _check_ollama() -> dict[str, Any]:
 
 def _check_sqlite() -> dict[str, Any]:
     def _loader() -> dict[str, Any]:
-        db_path = os.environ.get(
-            "EDGE_DB_PATH",
-            os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "history.db"),
-        )
-        if not os.path.exists(db_path):
-            return {"ok": True, "detail": "db_not_found"}
+        db_path = Path(os.environ.get("EDGE_DB_PATH", DB_PATH)).resolve()
         started = time.monotonic()
         try:
-            conn = sqlite3.connect(db_path, timeout=2)
-            check = conn.execute("PRAGMA quick_check;").fetchone()
-            conn.close()
+            with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
+                check = conn.execute("PRAGMA quick_check;").fetchone()
             ok = bool(check and str(check[0]).lower() == "ok")
             return {
                 "ok": ok,
@@ -295,6 +291,13 @@ def _honeypot_summary() -> dict[str, Any]:
 @app.route("/livez")
 def liveness() -> tuple[Response, int]:
     return jsonify({"status": "ok"}), 200
+
+
+@app.route("/readyz")
+def readiness() -> tuple[Response, int]:
+    sqlite_ok = bool(_check_sqlite()["ok"])
+    payload = {"status": "ready" if sqlite_ok else "unavailable", "sqlite_ok": sqlite_ok}
+    return jsonify(payload), 200 if sqlite_ok else 503
 
 
 @app.route("/v1/global/health")
@@ -426,6 +429,17 @@ def prometheus_metrics() -> Response:
         "# TYPE edge_sec_build_info gauge",
         f'edge_sec_build_info{{commit="{commit}"}} 1',
     ]
+    db_path = Path(os.environ.get("EDGE_DB_PATH", DB_PATH))
+    try:
+        lines.extend((
+            "# TYPE edge_sec_data_disk_available_bytes gauge",
+            f"edge_sec_data_disk_available_bytes {shutil.disk_usage(db_path.parent).free}",
+            "# TYPE edge_sec_sqlite_database_bytes gauge",
+            f"edge_sec_sqlite_database_bytes {db_path.stat().st_size}",
+        ))
+    except OSError as exc:
+        logger.debug("No se pudieron leer métricas de almacenamiento: %s", exc)
+
     return Response("\n".join(lines) + "\n", mimetype="text/plain")
 
 
