@@ -3,6 +3,8 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
@@ -37,9 +39,11 @@ def test_backup_and_restore_roundtrip(tmp_path: Path):
     db_path = data_dir / "history.db"
     con = sqlite3.connect(db_path)
     con.execute("CREATE TABLE metrics(id INTEGER PRIMARY KEY, score INTEGER)")
+    con.commit()
+    con.execute("PRAGMA journal_mode=WAL")
     con.execute("INSERT INTO metrics(score) VALUES (99)")
     con.commit()
-    con.close()
+    assert db_path.with_name("history.db-wal").stat().st_size > 0
 
     (reports_dir / "report.txt").write_text("ok", encoding="utf-8")
 
@@ -54,6 +58,7 @@ def test_backup_and_restore_roundtrip(tmp_path: Path):
     backup_path = Path(backup_result.stdout.strip())
     assert (backup_path / "SHA256SUMS").exists()
 
+    con.close()
     db_path.unlink()
     (reports_dir / "report.txt").unlink()
 
@@ -113,3 +118,76 @@ def test_health_watchdog_restart_path_is_safe_with_mock_restart(tmp_path: Path):
     script_content = script.read_text(encoding="utf-8")
     for forbidden in ("EDGE_RESTART_CMD", "$RESTART_CMD", "eval", "bash -c", "sh -c"):
         assert forbidden not in script_content, f"prohibido en watchdog: {forbidden}"
+
+
+@pytest.mark.parametrize("failure", ["backup", "pytest", "restart", "health", ""])
+def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
+    app = tmp_path / "app/current"
+    app.mkdir(parents=True)
+    (app / "scripts").mkdir()
+    (app / "src").mkdir()
+    (app / "tests").mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(app), *args], text=True).strip()
+
+    def executable(path: Path, body: str):
+        path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    git("init", "-b", "stable")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    executable(
+        app / "scripts/backup_state.sh",
+        'git rev-parse HEAD > "$EDGE_INSTALL_ROOT/backup-head"\n'
+        '[ "$FAILING_STEP" != backup ]',
+    )
+    git("add", ".")
+    git("commit", "-m", "original")
+    old_sha = git("rev-parse", "HEAD")
+    (app / "src" / "new.py").write_text("value = 1\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "updated")
+    new_sha = git("rev-parse", "HEAD")
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "clone", "--bare", str(app), str(remote)], check=True)
+    git("remote", "add", "origin", str(remote))
+    git("reset", "--hard", old_sha)
+
+    tools = tmp_path / "app/venv/bin"
+    tools.mkdir(parents=True)
+    for name in ("ruff", "mypy", "pytest"):
+        executable(tools / name, '[ "$FAILING_STEP" != "${0##*/}" ]')
+    executable(
+        tools / "systemctl",
+        'git rev-parse HEAD >> "$EDGE_INSTALL_ROOT/restarts"\n'
+        '[ "$FAILING_STEP" != restart ] || [ "$(git rev-parse HEAD)" = "$OLD_SHA" ]',
+    )
+    executable(
+        tools / "curl",
+        '[ "$FAILING_STEP" != health ] || [ "$(git rev-parse HEAD)" = "$OLD_SHA" ]',
+    )
+    executable(tools / "sleep", "exit 0")
+    env = {
+        **os.environ,
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "EDGE_INSTALL_ROOT": str(tmp_path),
+        "FAILING_STEP": failure,
+        "OLD_SHA": old_sha,
+    }
+    script = _repo_root() / "scripts/update_safe.sh"
+    result = subprocess.run(
+        [str(script)], cwd=app, env=env, capture_output=True, text=True, check=False
+    )
+    assert (tmp_path / "backup-head").read_text().strip() == old_sha
+    assert git("branch", "--show-current") == "stable"
+    assert git("rev-parse", "HEAD") == (old_sha if failure else new_sha)
+    assert (result.returncode != 0) == bool(failure), result.stderr
+    metadata = tmp_path / "data/last_update.json"
+    assert metadata.exists() == (not failure)
+    restarts = tmp_path / "restarts"
+    if failure in ("restart", "health"):
+        assert restarts.read_text().splitlines() == [new_sha, old_sha]
+    elif failure:
+        assert not restarts.exists()
