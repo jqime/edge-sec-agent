@@ -87,12 +87,14 @@ def _restore_locked(backup: Path, data: Path, reports: Path) -> None:
             "restore_database": source.exists(),
         }))
         preserve = True
+        database_attempted = False
         try:
             if report_work:
                 if previous_reports:
                     reports.rename(report_work / "previous")
                 (report_work / "new").rename(reports)
             if source.exists():
+                database_attempted = True
                 if previous_db:
                     copy_database(state / "new.db", target)
                 else:
@@ -104,6 +106,15 @@ def _restore_locked(backup: Path, data: Path, reports: Path) -> None:
                     reports.rename(report_work / "new")
                 if (report_work / "previous").exists():
                     (report_work / "previous").rename(reports)
+            if database_attempted:
+                if previous_db:
+                    copy_database(state / "previous.db", target)
+                elif target.exists():
+                    # Remove only the file published by this restore.
+                    if not target.samefile(state / "new.db"):
+                        raise ValueError("El destino SQLite cambió durante la restauración")
+                    target.unlink()
+            # Keep the marker and recovery copies if any compensation raises.
             preserve = False
             raise
         # Both components now visible. Mark completion before removing recovery copies.
