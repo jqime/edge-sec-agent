@@ -1,5 +1,7 @@
 #!/bin/bash
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$PROJECT_ROOT/scripts/maintenance.sh"
+edge_maintenance_lock || exit 75
 OUTPUT_DIR="${EDGE_REPORTS_DIR:-$PROJECT_ROOT/reports}"
 mkdir -p "$OUTPUT_DIR"
 case "$1" in

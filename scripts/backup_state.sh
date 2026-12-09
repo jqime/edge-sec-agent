@@ -3,9 +3,15 @@ set -euo pipefail
 
 INSTALL_ROOT="${EDGE_INSTALL_ROOT:-/opt/edge-sec-agent}"
 DATA_DIR="${EDGE_DATA_DIR:-$INSTALL_ROOT/data}"
+if [[ -z "${EDGE_DATA_DIR:-}" && -z "${EDGE_INSTALL_ROOT:-}" && -n "${EDGE_DB_PATH:-}" ]]; then
+  DATA_DIR="$(dirname "$EDGE_DB_PATH")"
+fi
 REPORTS_DIR="${EDGE_REPORTS_DIR:-$INSTALL_ROOT/reports}"
 BACKUPS_DIR="${EDGE_BACKUPS_DIR:-$INSTALL_ROOT/backups}"
 RETENTION_DAYS="${EDGE_BACKUP_RETENTION_DAYS:-14}"
+source "$(dirname "${BASH_SOURCE[0]}")/maintenance.sh"
+edge_maintenance_lock "$DATA_DIR" || exit 75
+
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 OUT_DIR="$BACKUPS_DIR/$STAMP"
 

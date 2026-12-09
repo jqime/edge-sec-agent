@@ -36,6 +36,7 @@ from src.agent import (
     _get_temperature_c,
 )
 from src.database import DB_PATH, get_latest
+from src.maintenance import MaintenanceError, shared
 
 # Ruta derivada de forma relativa al modulo (no hardcodeada /root/...)
 _SCRIPT_DIR = str(Path(__file__).resolve().parent.parent / "scripts")
@@ -52,6 +53,11 @@ _stats: dict[str, float] = {
 }
 _cache_lock = threading.Lock()
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+@app.errorhandler(MaintenanceError)
+def maintenance_unavailable(exc: MaintenanceError) -> tuple[Response, int]:
+    return jsonify({"error": str(exc)}), 503
 
 
 @app.before_request
@@ -304,6 +310,7 @@ def liveness() -> tuple[Response, int]:
 
 
 @app.route("/readyz")
+@shared()
 def readiness() -> tuple[Response, int]:
     sqlite_ok = bool(_check_sqlite()["ok"])
     payload = {"status": "ready" if sqlite_ok else "unavailable", "sqlite_ok": sqlite_ok}
@@ -311,6 +318,7 @@ def readiness() -> tuple[Response, int]:
 
 
 @app.route("/v1/global/health")
+@shared()
 def health() -> tuple[Response, int]:
     """
     Endpoint de salud real.
@@ -374,6 +382,7 @@ def health() -> tuple[Response, int]:
 
 
 @app.route("/metrics")
+@shared()
 def prometheus_metrics() -> Response:
     """Endpoint Prometheus con temperatura, RAM, score y banned IPs."""
     temp = _get_cpu_temp()
@@ -494,13 +503,21 @@ def honeypot_summary() -> tuple[Response, int]:
 @app.route("/v1/chat/completions", methods=["POST"])
 def chat_completions() -> tuple[Response, int]:
     """Endpoint compatible OpenAI — ejecuta sec-agent --security con el mensaje del usuario."""
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "invalid_request"}), 400
     messages = data.get("messages", [])
+    if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+        return jsonify({"error": "invalid_messages"}), 400
     pregunta = ""
     for m in messages:
         if m.get("role") == "user":
             pregunta = m.get("content", "")
             break
+    if not isinstance(pregunta, str) or "\x00" in pregunta:
+        return jsonify({"error": "invalid_content"}), 400
     if not pregunta:
         pregunta = "estado"
     try:
@@ -518,6 +535,8 @@ def chat_completions() -> tuple[Response, int]:
         subprocess.CalledProcessError,
         OSError,
     ) as e:
+        if isinstance(e, subprocess.CalledProcessError) and e.returncode == 75:
+            raise MaintenanceError("Datos en mantenimiento") from e
         logger.error("Error executing sec-agent: %s", str(e))
         respuesta = "Error ejecutando sec-agent"
     return jsonify(
@@ -535,8 +554,14 @@ def ask() -> tuple[Response, int]:
     implementada es '--security'. La pregunta se conserva como contexto, pero
     la respuesta es siempre el informe de seguridad del sistema.
     """
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "invalid_request"}), 400
     pregunta = data.get("pregunta", "")
+    if not isinstance(pregunta, str) or "\x00" in pregunta:
+        return jsonify({"error": "invalid_question"}), 400
     try:
         result = subprocess.run(
             [_SECURE_AGENT_SCRIPT, "--security", pregunta],
@@ -552,6 +577,8 @@ def ask() -> tuple[Response, int]:
         subprocess.CalledProcessError,
         OSError,
     ) as e:
+        if isinstance(e, subprocess.CalledProcessError) and e.returncode == 75:
+            raise MaintenanceError("Datos en mantenimiento") from e
         logger.error("Error executing sec-agent: %s", str(e))
         respuesta = "Error ejecutando sec-agent"
     return jsonify({"respuesta": respuesta}), 200

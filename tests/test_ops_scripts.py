@@ -143,7 +143,10 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
     executable(
         app / "scripts/backup_state.sh",
         'git rev-parse HEAD > "$EDGE_INSTALL_ROOT/backup-head"\n'
-        '[ "$FAILING_STEP" != backup ]',
+        '[ "$FAILING_STEP" != backup ] || exit 1\n'
+        'test "/proc/self/fd/$EDGE_PARENT_SHARED_FD" -ef '
+        '"$EDGE_INSTALL_ROOT/data/.edge-maintenance.lock" || exit 1\n'
+        'exec "$REAL_BACKUP_SCRIPT"',
     )
     git("add", ".")
     git("commit", "-m", "original")
@@ -176,6 +179,7 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
         "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
         "EDGE_INSTALL_ROOT": str(tmp_path),
         "FAILING_STEP": failure,
+        "REAL_BACKUP_SCRIPT": str(_repo_root() / "scripts/backup_state.sh"),
         "OLD_SHA": old_sha,
     }
     script = _repo_root() / "scripts/update_safe.sh"
@@ -250,3 +254,148 @@ def test_backup_cleans_staging_when_archive_cannot_be_written(tmp_path):
     assert result.returncode == 2
     assert "No space left on device" in result.stderr
     assert list((tmp_path / "backups").iterdir()) == []
+
+
+@pytest.mark.parametrize("payload", [b"not a database", b""])
+def test_restore_preserves_existing_database_if_source_invalid(tmp_path, payload):
+    import hashlib
+
+    data = tmp_path / "data"
+    data.mkdir()
+    target = data / "history.db"
+    with sqlite3.connect(target) as db:
+        db.execute("create table sentinel(value)")
+        db.execute("insert into sentinel values (42)")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    (backup / "history.db").write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    (backup / "SHA256SUMS").write_text(f"{digest}  history.db\n")
+    result = subprocess.run(
+        [str(_repo_root() / "scripts/restore_state.sh"), str(backup)],
+        check=False,
+        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)},
+        capture_output=True,
+    )
+    assert result.returncode != 0
+    with sqlite3.connect(target) as db:
+        assert db.execute("select value from sentinel").fetchone() == (42,)
+
+
+def test_bad_reports_archive_preserves_database_and_reports(tmp_path):
+    import hashlib
+
+    data = tmp_path / "data"
+    reports = tmp_path / "reports"
+    backup = tmp_path / "backup"
+    for path in (data, reports, backup):
+        path.mkdir()
+    for path, value in ((data, 1), (backup, 2)):
+        with sqlite3.connect(path / "history.db") as db:
+            db.execute("create table marker(value)")
+            db.execute("insert into marker values (?)", (value,))
+    (reports / "original").write_text("keep")
+    (backup / "reports.tar.gz").write_bytes(b"invalid archive")
+    (backup / "SHA256SUMS").write_text("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in backup.iterdir()
+    ))
+    result = subprocess.run(
+        [str(_repo_root() / "scripts/restore_state.sh"), str(backup)],
+        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)}, capture_output=True, check=False,
+    )
+    assert result.returncode and b"Restore completado" not in result.stdout
+    with sqlite3.connect(data / "history.db") as db:
+        assert db.execute("select value from marker").fetchone() == (1,)
+    assert (reports / "original").read_text() == "keep"
+
+
+@pytest.mark.parametrize("failure", [
+    "save_previous_db", "stage_reports", "move_previous", "activate_reports",
+    "activate_db", "rollback_reports", "interrupt",
+])
+def test_restore_activation_failures(tmp_path, monkeypatch, failure):
+    import tarfile
+
+    from scripts import restore_state as coordinator
+
+    backup, data, reports = (tmp_path / name for name in ("backup", "data", "reports"))
+    for directory in (backup, data, reports):
+        directory.mkdir()
+    for path, value in ((backup, 2), (data, 1)):
+        with sqlite3.connect(path / "history.db") as db:
+            db.execute("CREATE TABLE marker(value)")
+            db.execute("INSERT INTO marker VALUES (?)", (value,))
+    (reports / "report").write_text("old")
+    replacement = tmp_path / "report"
+    replacement.write_text("new")
+    with tarfile.open(backup / "reports.tar.gz", "w:gz") as archive:
+        archive.add(replacement, arcname="report")
+
+    import hashlib
+
+    (backup / "SHA256SUMS").write_text("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in backup.iterdir()
+    ))
+    copy_db = coordinator.copy_database
+    rename = Path.rename
+    run = subprocess.run
+
+    def fail_copy(src, dst):
+        if failure == "save_previous_db" and dst.name == "previous.db":
+            raise OSError("save_previous_db")
+        if dst == data / "history.db":
+            if failure == "interrupt":
+                raise KeyboardInterrupt
+            if failure in ("activate_db", "rollback_reports"):
+                raise OSError("activate_db")
+        copy_db(src, dst)
+
+    def fail_rename(src, dst):
+        if (failure == "move_previous" and dst.name == "previous"
+                or failure == "activate_reports" and src.name == "new"
+                or failure == "rollback_reports" and src.name == "previous"):
+            raise OSError(failure)
+        return rename(src, dst)
+
+    def fail_stage(cmd, **kwargs):
+        if failure == "stage_reports" and cmd[0] == "cp":
+            raise OSError("stage_reports")
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(coordinator, "copy_database", fail_copy)
+    monkeypatch.setattr(Path, "rename", fail_rename)
+    monkeypatch.setattr(subprocess, "run", fail_stage)
+    with pytest.raises(KeyboardInterrupt if failure == "interrupt" else OSError):
+        coordinator.restore(backup, data, reports)
+
+    with sqlite3.connect(data / "history.db") as db:
+        assert db.execute("SELECT value FROM marker").fetchone() == (1,)
+    state = data / ".edge-restore"
+    if failure in ("rollback_reports", "interrupt"):
+        recovery = json.loads((state / "recovery.json").read_text())
+        assert (Path(recovery["report_work"]) / "previous/report").read_text() == "old"
+        with sqlite3.connect(state / "previous.db") as db:
+            assert db.execute("SELECT value FROM marker").fetchone() == (1,)
+        with pytest.raises(FileExistsError):
+            coordinator.restore(backup, data, reports)
+    else:
+        assert not state.exists()
+        assert (reports / "report").read_text() == "old"
+
+
+def test_restore_rejects_unlisted_component(tmp_path):
+    import hashlib
+
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    (backup / "manifest.txt").write_bytes(b"manifest")
+    digest = hashlib.sha256(b"manifest").hexdigest()
+    (backup / "SHA256SUMS").write_text(f"{digest}  manifest.txt\n")
+    (backup / "reports.tar.gz").write_bytes(b"unlisted")
+    result = subprocess.run(
+        [str(_repo_root() / "scripts/restore_state.sh"), str(backup)],
+        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)}, capture_output=True, check=False,
+    )
+    assert result.returncode and b"sin checksum" in result.stderr
+    assert b"Restore completado" not in result.stdout
+    assert not (tmp_path / "reports").exists()

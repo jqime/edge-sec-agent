@@ -71,6 +71,8 @@ else
 fi
 
 # 6) Directorio de reportes
+source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/maintenance.sh"
+edge_maintenance_lock "$ROOT/data" || exit 75
 if [ -d "$REPORTS_DIR" ]; then
   print_ok "Directorio de reportes existente: $REPORTS_DIR"
 else
