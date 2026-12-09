@@ -1,8 +1,8 @@
 # Cowrie SSH Honeypot
 
-Honeypot SSH aislado que captura intentos de acceso, credenciales y comandos de atacantes, y notifica por Telegram. Base para un futuro análisis con RAG.
+Honeypot SSH aislado que captura intentos de acceso, credenciales y comandos de atacantes, y notifica por Telegram. El [RAG local](RAG.md) permite consultar los eventos bajo demanda.
 
-## Estado
+## Instalación de referencia
 
 - Servicio: `cowrie.service` (systemd) — `active`, `enabled`.
 - Escucha: `0.0.0.0:2223` (puerto dedicado; **no** toca `2222` Dropbear ni `5000` API). Acceso entrante restringido por firewall a la interfaz `tailscale0` (ver *Aislamiento*).
@@ -99,70 +99,35 @@ PY
 - Lock con `flock` para evitar ejecuciones concurrentes.
 - Variables: `COWRIE_LOG`, `COWRIE_ALERT_STATE_DIR`, `COWRIE_ALERT_SUPPRESS`, `SECRETS_PATH`, `COWRIE_ALERT_DEBUG=1` (imprime la respuesta de Telegram).
 
-Uso manual:
+Comprueba el script que ejecuta la unidad instalada con `systemctl show cowrie-alert.service -p ExecStart -p User`. En el layout canónico configura `SECRETS_PATH` y `COWRIE_ALERT_STATE_DIR` para usar los destinos persistentes de esa instalación. Una ejecución manual puede enviar notificaciones reales.
 
-```bash
-sudo -u edgesec /opt/edge-sec-agent/app/current/scripts/cowrie_alert.sh
-```
-
-## Verificación realizada
+## Verificación registrada en octubre de 2026
 
 | Comprobación | Evidencia |
 |---|---|
 | Servicio activo | `systemctl is-active cowrie` → `active` |
 | Escucha en 2223 | `ss -tlnp` → `0.0.0.0:2223` (twistd) |
-| Acceso a 2223 | `iptables -S INPUT \| grep 2223` → `ACCEPT` en `tailscale0` + `DROP`; conexión a `127.0.0.1:2223` / `192.168.1.141:2223` → timeout (bloqueado) |
+| Acceso a 2223 | `iptables -S INPUT \| grep 2223` → `ACCEPT` en `tailscale0` + `DROP`; conexión desde loopback y desde la LAN → timeout (bloqueado) |
 | Captura de intento | `cowrie.login.failed` en `cowrie.json` |
 | Captura de comando | `cowrie.login.success` + `cowrie.command.input` |
 | Anti-spam | 15 eventos → 1 alerta; eventos nuevos mismos IP → suprimidos |
-| Telegram | respuesta API `{"ok":true, message_id:1328}` |
+| Telegram | Telegram devolvió `ok: true` a la solicitud de prueba |
 | Timer automático | `cowrie-alert.timer` active/enabled; oneshot `status=0/SUCCESS`; próxima ejecución programada |
 | Tras endurecimiento | login falso + `cowrie.command.input` siguen capturándose; `systemd-analyze verify` exit 0 |
 | Exposición systemd | `systemd-analyze security cowrie.service` → 7.9 EXPOSED (honeypot emula sistema completo) |
 
-## Evidencia de Captura (Entorno Controlado)
+## Evidencia de captura en entorno controlado
 
-Análisis completo del log `cowrie.json` en el rango `2026-10-17T20:50:39Z` → `2026-10-17T21:48:19Z` (~1 h). Tres orígenes, **ninguno público**:
-
-| Origen | Clasificación | Eventos |
-|---|---|---|
-| `127.0.0.1` | Pruebas internas (`sshpass`) desde la Pi | 47 |
-| `100.109.41.91` | Portátil Windows del owner vía Tailscale ("jaime") | 12 |
-| `100.125.181.114` | IP Tailscale de la propia Orange Pi (autoprueba local) | 12 |
-
-Ciclo observado desde `100.109.41.91` (2026-10-17 21:04:58Z → 21:08:25Z UTC):
-
-```
-session.connect
-  -> client.version   (SSH-2.0-OpenSSH_for_Windows_9.5)
-  -> client.fingerprint (51:fc:78:46:7d:54:1e:a3:30:64:a2:1f:f8:2c:cf:9c)
-  -> login.failed     (usuario: root)
-  -> login.success    (usuario: root, password: 123456)
-  -> command.input    ("ls -la")
-  -> command.input    ("whoami")
-  -> session.closed
-```
-
-**Lección técnica (fingerprinting):** Cowrie capturó el *banner* del cliente SSH (`SSH-2.0-OpenSSH_for_Windows_9.5`) y el fingerprint de la clave del cliente. Es decir, además del usuario/contraseña, registra la huella del software y del host que se conecta: `OpenSSH_for_Windows_9.5` identifica un cliente Windows, no un bot Linux.
-
-Muestra del formato de alerta recibida en Telegram (texto, sin secretos):
-
-```
-Honeypot Cowrie - amenaza detectada
-Evento: cowrie.login.success
-Origen: 100.109.41.91
-Detalle: root
-Hora: 2026-10-17T21:05:16Z
-Sensor: Orange Pi Zero 3 (:2223)
-```
-
-### Nota de honestidad técnica (qué es y qué no es)
-
-`100.109.41.91` y `100.125.181.114` pertenecen al rango CGNAT de Tailscale (`100.64.0.0/10`); **no es tráfico de Internet**. El primero es el portátil del owner y el segundo la propia Pi (confirmado con `tailscale ip -4`). En el log **no aparece ninguna IP pública**, por lo que **aún no se ha capturado tráfico de Internet real**: el puerto `2223` no está expuesto en el router (no hay port-forwarding), y ahora además está restringido a `tailscale0` por firewall. Capturar escaneos de Internet exigiría reenviar el puerto en el router (decisión de red del owner, no aplicada).
+El 17 de octubre de 2026 se registraron eventos de conexión, autenticación,
+ejecución de comandos en la sesión simulada y cierre. Los tres orígenes eran
+locales o de la tailnet. La prueba documentó el funcionamiento del sensor
+dentro de ese entorno. El resumen agregado se consulta mediante
+`GET /api/honeypot/summary`. Los registros completos pueden contener datos
+sensibles y deben permanecer en el equipo.
 
 ## Limitaciones y próximos pasos
 
-- **Endpoint `/api/honeypot`** (opcional) no implementado: requeriría tocar `src/sec_web.py` (código de producción).
+- El resumen HTTP agrega eventos e IP de origen. El envío del temporizador y la recepción de un mensaje en Telegram se comprueban por separado.
 - **Exposición systemd 7.9**: podría bajarse con `RestrictAddressFamilies`, `SystemCallFilter` o `MemoryDenyWriteExecute`, con riesgo de romper Cowrie; pendiente de validación por etapas.
 - **Acceso al puerto**: `2223` está restringido a `tailscale0` por `edge-firewall` (aplicado y validado). Solo peers de la tailnet pueden alcanzar el honeypot.
 - **Bloat/espacio**: el checkout + venv ocupan espacio en `/opt`; sin swap activo (decisión del owner).

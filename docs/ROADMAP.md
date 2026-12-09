@@ -1,16 +1,14 @@
 # Roadmap de Mejoras — Edge Security Agent
 
-**Referencia histórica del roadmap:** v1.2.0 — bootstrap reproducible desplegado en Orange Pi; 10 lotes de remediación cerrados; CI verde (x86_64 + ARM64).
-Las tareas son opcionales; las que implican reescritura de historia o cambios de firewall requieren **aprobación explícita del owner**.
+Las prioridades operativas parten de la [comprobación en hardware](../README.md#reference-deployment). Queda pendiente reunir 24 horas continuas de muestras con los huecos y reinicios identificados, y ensayar en un sistema desechable la recuperación ante pérdida de alimentación. Para validar las integraciones al desplegar, registra por separado una entrega real de Telegram y una consulta completa al RAG.
 
-Prioridades: 🔴 Alta · 🟡 Media · 🟢 Baja
+Las siguientes propuestas se agrupan por área. Las prioridades alta, media y baja se representan mediante 🔴, 🟡 y 🟢.
 
 ## 1. Higiene del repositorio
 | # | Tarea | Prioridad | Notas |
 |---|---|---|---|
 | P1.1 | Purga de bloat: `picoclaw_aarch64.deb` (~20 MB) del histórico | 🟢 | No es secreto; reduciría `.git` de 21M a ~2M. Requiere `filter-repo` + `--force`. |
 | P1.2 | Limpiar "runs fantasma" de Actions (SHA pre-purga) | 🟢 | Solo estético; se autopurgan con el tiempo o vía API/soporte. |
-| P1.3 | `pre-commit` con ruff/mypy + detección de secretos (gitleaks) | 🟡 | Evita reintroducir literales (lección aprendida). |
 
 ## 2. Seguridad
 | # | Tarea | Prioridad | Notas |
@@ -23,7 +21,7 @@ Prioridades: 🔴 Alta · 🟡 Media · 🟢 Baja
 ## 3. Calidad y pruebas
 | # | Tarea | Prioridad | Notas |
 |---|---|---|---|
-| P3.1 | Subir coverage (>55%) | 🟡 | Foco en `src/agent.py` y rutas no cubiertas de `sec_web.py` (70%). |
+| P3.1 | Cubrir rutas críticas de fallo | 🟡 | Elegir los casos según impacto y cobertura medida en la revisión actual. |
 | P3.2 | Ampliar tests de integración en CI | 🟡 | Hoy solo `test_chat_integration_runs_real_agent`. |
 | P3.3 | Test de contrato contra `docs/api_spec.yaml` | 🟢 | Validar que los endpoints cumplen el esquema. |
 | P3.4 | Rehabilitar/limpiar herramientas de `legacy/` o eliminarlas | 🟢 | Decidir soporte o retirada definitiva. |
@@ -33,7 +31,7 @@ Prioridades: 🔴 Alta · 🟡 Media · 🟢 Baja
 |---|---|---|---|
 | P4.1 | Dashboards/alertas Prometheus (Grafana en nodo auxiliar) | 🟡 | `/metrics` ya expone score, temp, RAM, ssh_failures. |
 | P4.2 | `update.timer` opt-in: validar flujo de rollback en staging | 🟢 | Ejercitar `update_safe.sh` end-to-end. |
-| P4.3 | Notas de capacidad (RAM/térmico) para cargas LLM mayores | 🟢 | tinyllama:1.1b actual. |
+| P4.3 | Notas de capacidad (RAM/térmico) para cargas LLM mayores | 🟢 | Registrar el modelo, la memoria y la carga de cada ensayo. |
 
 ## 5. Plataforma (largo plazo)
 | # | Tarea | Prioridad | Notas |

@@ -1,353 +1,126 @@
-<div align="center">
-
 # Edge Security Agent
 
-**Self-hosted security monitoring and perimeter hardening for ARM64 edge devices**
-
-[![CI](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml)
-![Release](https://img.shields.io/github/v/release/jqime/edge-sec-agent)
-![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Platform](https://img.shields.io/badge/platform-ARM64%20%7C%20Debian%2013-lightgrey)
+[![CI](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jqime/edge-sec-agent)](https://github.com/jqime/edge-sec-agent/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-</div>
+Edge Security Agent monitors a single Linux node. It records security measurements
+in SQLite, generates local reports and exposes health and Prometheus metrics.
+The reference installation is an Orange Pi Zero 3 with 4 GB of RAM running
+DietPi on Debian ARM64. The core report runs without a language model.
 
-Edge Security Agent monitors Linux security events on a single ARM64 node. The
-reference installation runs on an Orange Pi Zero 3 with 4 GB RAM and DietPi.
-Operators can inspect SSH failures and listening ports, query health and metrics,
-and recover SQLite history from verified backups. Optional Cowrie and Ollama
-components support local honeypot analysis.
+## What runs on the node
 
-For a first installation, follow [Quick start](#quick-start). To run the API
-against a temporary database on a development machine, see
-[Development and testing](#development-and-testing).
-
-## Implemented capabilities
-
-### Perimeter hardening
-
-- Nginx TLS 1.2/1.3 termination on port `8443`.
-- HTTP Basic Authentication and a `5 requests/s` rate limit.
-- Security headers including HSTS, `X-Frame-Options`, CSP-friendly framing
-  controls, MIME sniffing protection and referrer policy.
-- Persistent and idempotent IPv4/IPv6 firewall rules.
-- Legacy SSH port `22` blocked.
-- Dropbear administration restricted to the Tailscale interface on port `2222`.
-- Gunicorn and Ollama bound to loopback only.
-- Fail2Ban integration for SSH and Nginx authentication failures.
-- Dedicated Cowrie SSH honeypot on port `2223`.
-
-### Monitoring and observability
-
-- Flask REST API behind Nginx.
-- Prometheus-compatible `/metrics` endpoint.
-- Live security metrics at `/api/metrics`.
-- Structured health endpoint at `/v1/global/health`.
-- SQLite/WAL persistence with 30-day metric retention.
-- CPU temperature, RAM, uptime, SSH failures, open ports and Fail2Ban bans.
-- Build and last-update metadata in metrics.
-- Aggregated Cowrie telemetry without exposing passwords or commands.
-
-### Local edge AI
-
-- Optional Ollama on loopback for Cowrie log analysis with `qwen2.5:1.5b`.
-- OpenAI-shaped model discovery and a JSON report endpoint. Chat requests
-  return the current security report and support a single non-streaming response.
-- Legacy `/ask` compatibility.
-- Isolated Cowrie RAG CLI using `nomic-embed-text` and `sqlite-vec`.
-- No PyTorch dependency in the RAG environment.
-
-### Automation and recovery
-
-- systemd watchdog every two minutes.
-- Hourly backup timer with SQLite integrity checks.
-- SHA-256 backup manifests and configurable retention.
-- Restore workflow for SQLite and reports.
-- Opt-in, locked safe-update timer.
-- Pre-update validation and health-check based rollback.
-- Explicit protection against updating `main` or `master` without consent.
-
-## Infrastructure topology
-
-```text
-Internet / LAN
-      |
-      v
-Nginx :8443
-TLS + Basic Auth + rate limiting + security headers
-      |
-      v
-Gunicorn :5000
-loopback only
-      |
-      +--> Flask API
-      |       |
-      |       +--> SQLite /opt/edge-sec-agent/data/history.db
-      |       +--> Local reports and backups
-      |
-      +--> Ollama :11434
-              loopback only
-
-Tailscale tailnet
-      |
-      +--> Dropbear :2222
-      +--> Cowrie honeypot :2223
-      +--> Administration endpoints
-```
-
-### Network exposure
-
-| Port | Service | Exposure | Controls |
-|---:|---|---|---|
-| `22` | Legacy SSH | None | IPv4/IPv6 `DROP` |
-| `2222` | Dropbear | Tailscale interface | Tailnet-only access |
-| `8443` | Nginx | Configured network interfaces | TLS, authentication, rate limit, headers |
-| `5000` | Gunicorn | `127.0.0.1` | Loopback only |
-| `11434` | Ollama | `127.0.0.1` | Loopback only |
-| `2223` | Cowrie | Tailscale interface | Isolated user, directory and network filtering |
-| `41641/UDP` | Tailscale | Tailnet transport | WireGuard tunnel |
-
-The complete documented topology is in
-[`docs/architecture.txt`](docs/architecture.txt).
+| Component | Operator-facing behavior |
+|---|---|
+| Agent and CLI | Collect SSH failures, listening ports, temperature and memory use. Run `scripts/sec-agent --security --json` to generate a report and record a measurement. SQLite uses WAL and prunes old metrics at initialization (30-day retention). |
+| HTTP service | Gunicorn runs Flask as `edgesec` on `127.0.0.1:5000`. The reference Nginx configuration supplies TLS, Basic Auth and per-IP rate limiting on port `8443`. Install and configure Nginx separately. |
+| Administration and firewall | The supplied IPv4/IPv6 rules permit administrative SSH on `2222` and optional Cowrie on `2223` through the Tailscale interface, and restrict backend ports to loopback. Review the effective rule order and the host's network configuration. |
+| Maintenance | systemd units provide a two-minute watchdog, hourly backup and opt-in updates from `stable`. Backups cover the agent's database and reports when present. |
+| Optional integrations | Fail2Ban supplies ban counts. Cowrie supplies honeypot events and can send Telegram alerts. Ollama powers the separate Cowrie RAG CLI. Configure these services separately. |
 
 ## Reference deployment
 
-The following points are based on the device and repository evidence collected
-for this project:
+On **9 December 2026**, a read-only check on the Orange Pi found the deployed
+checkout at [`2a0c6bd`](https://github.com/jqime/edge-sec-agent/commit/2a0c6bdc54a32b720ae6cd7c7c58b5320e37df4e),
+then the tip of `stable`. The table records the evidence for that revision.
 
-| Area | Verified state |
+| Area | Observed result |
 |---|---|
-| Repository secrets | Legacy Telegram token and Basic Auth password rotated |
-| Chat report endpoint | Repaired and tested |
-| Firewall | Persistent IPv4/IPv6 rules, without flushing Tailscale chains |
-| CI | x86_64 and native ARM64 matrix |
-| Production host | Orange Pi Zero 3 / Debian 13 validated manually |
-| Honeypot | Cowrie isolated, Tailscale-only, tested with controlled access |
-| Honeypot telemetry | Cowrie JSON log captured and summarized |
-| RAG | CLI Phase 2 completed and validated |
-| Automatic updates | Implemented but disabled by default |
+| Service | `/livez`, `/readyz`, global health and metrics returned HTTP 200. Global health reported `HEALTHY`. The backup and health timers were active. The automatic update timer was disabled. |
+| Recovery | The latest backup passed SHA-256 verification, SQLite integrity checking and a gzip check of the reports archive. Both `root` and `edgesec` acquired a shared lock on the same filesystem device and inode. |
+| Optional services | Cowrie's summary and Ollama's tags endpoint responded. The RAG index existed. Telegram delivery and a complete RAG query were outside this check. |
+| Software tests | All 87 tests, including integration, passed locally on the deployed revision. The corresponding `main` tree passed [CI on x86_64 and ARM64](https://github.com/jqime/edge-sec-agent/actions/runs/48305085113). |
 
-These observations describe the reference installation. Check the commit in
-`/opt/edge-sec-agent/app/current` before using features documented on another
-branch.
-
-The public Internet honeypot sensor is not enabled by default. Captured
-Tailscale and local events prove the sensor works, but they are not evidence of
-public Internet attacks. Real public capture would require an explicit router
-port-forwarding decision.
+Availability over 24 continuous hours and recovery after power loss remain
+unverified. The read-only hardware check did not exercise a production restore.
+The [recovery runbook](docs/RECOVERY_RUNBOOK.md) describes the maintenance window
+and the state to preserve after an interrupted restore.
 
 ## Quick start
 
-### Requirements
-
-- Orange Pi Zero 3 or compatible ARM64 Debian 13 system.
-- The bootstrap checks for approximately 450 MB of total RAM and 2 GB of free disk space. The optional RAG workflow was tested separately on the 4 GB model.
-- Root access for initial service installation.
-- Debian/DietPi compatibility.
-- Optional Tailscale for remote administration.
-- Optional Ollama for Cowrie log analysis. The global health endpoint reports a degraded state when Ollama is unavailable.
-
-### One-command bootstrap
+Use a Debian/DietPi ARM64 host with Git, administrative access, at least
+450,000 KiB of total RAM and 2 GiB free under the installation root.
+The bootstrap starts a firewall that expects `tailscale0` by default and adds a
+drop rule for SSH on port 22. Before installing remotely, verify administrative
+SSH over the intended tailnet path and retain console access for recovery.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jqime/edge-sec-agent/main/install.sh \
-  | sudo bash -s stable
-```
-
-The bootstrap clones the selected channel, creates the `edgesec` service user,
-prepares persistent directories, creates the application virtual environment,
-installs systemd units and starts the agent and firewall. Nginx, Tailscale,
-Fail2Ban, Cowrie and Ollama are configured separately. See the [DietPi setup guide](docs/SETUP.md).
-
-### Manual bootstrap
-
-```bash
-git clone https://github.com/jqime/edge-sec-agent.git
+git clone --branch stable https://github.com/jqime/edge-sec-agent.git
 cd edge-sec-agent
-sudo ./scripts/bootstrap_debian_arm64.sh --channel stable
-```
-
-Use `--dry-run` to validate architecture, OS, memory and repository availability
-before applying changes:
-
-```bash
 sudo ./scripts/bootstrap_debian_arm64.sh --channel stable --dry-run
 ```
 
-### Verify the installation
+The preview checks that the remote channel exists and prints host details. It
+can create the install-root directory, treats some host mismatches as warnings
+and leaves the disk-space check to installation. Review the output and the
+[DietPi setup guide](docs/SETUP.md) before applying.
 
 ```bash
-curl -s http://127.0.0.1:5000/v1/global/health
-curl -s http://127.0.0.1:5000/api/metrics
-curl -s http://127.0.0.1:5000/metrics
-
-systemctl status edge-sec-agent edge-firewall
-systemctl list-timers --all | grep edge
-journalctl -u edge-sec-agent -f
+sudo ./scripts/bootstrap_debian_arm64.sh --channel stable
+systemctl is-active edge-sec-agent edge-firewall
+curl -fsS --max-time 5 http://127.0.0.1:5000/livez
+curl -fsS --max-time 10 http://127.0.0.1:5000/readyz
+systemctl list-timers --all 'edge-sec-agent-*'
 ```
 
-When the supplied native Nginx configuration is installed, clients can reach
-the API over TLS on port `8443` using Basic Authentication.
+The bootstrap enables the health and backup timers for boot. To start their
+schedules in the current boot after a fresh install, run
+`sudo systemctl start edge-sec-agent-health.timer edge-sec-agent-backup.timer`.
+The updater is installed with a separate opt-in. See [Operations](docs/OPERATIONS.md).
 
 ## API surface
 
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/readyz` | `GET` | SQLite readiness, independent of Ollama (200 or 503) |
-| `/livez` | `GET` | Lightweight HTTP process check used by the watchdog |
-| `/v1/global/health` | `GET` | Dependencies, temperature, RAM, uptime and health state |
-| `/api/metrics` | `GET` | Live security score and infrastructure metrics |
-| `/metrics` | `GET` | Prometheus text exposition |
-| `/v1/models` | `GET` | OpenAI-shaped model discovery |
-| `/v1/chat/completions` | `POST` | Security report in an OpenAI-shaped JSON envelope |
-| `/ask` | `POST` | Legacy security report endpoint |
-| `/api/honeypot/summary` | `GET` | Aggregate Cowrie counts and source IPs |
+| Route | Purpose |
+|---|---|
+| `GET /` | Operator dashboard. |
+| `GET /livez` | HTTP process liveness. The watchdog uses this probe. |
+| `GET /readyz` | SQLite readiness. A running worker returns 503 during restore or pending recovery. |
+| `GET /v1/global/health` | Hardware and dependency health. An unavailable Ollama can yield 503 while SQLite and the local report still work. |
+| `GET /metrics` and `GET /api/metrics` | Prometheus exposition and a JSON security snapshot. The security score and Fail2Ban count are cached for five seconds per worker on health and Prometheus requests. |
+| `GET /v1/models` | Advertises the report service identifier `sec-agent`. |
+| `POST /v1/chat/completions` and `POST /ask` | Run the security report and return one JSON response. Natural-language analysis of Cowrie events is available through the separate RAG CLI. |
+| `GET /api/honeypot/summary` | Aggregate event counts and source IPs. Credentials and captured commands stay out of this response. |
 
-The honeypot summary intentionally excludes usernames, passwords and command
-payloads. The OpenAPI contract is maintained in
-[`docs/api_spec.yaml`](docs/api_spec.yaml).
-
-The health and Prometheus endpoints share a five-second sample of the security
-score and Fail2Ban count per worker. Request counters update on each response.
+Basic Auth is enforced by the reference Nginx proxy. Direct loopback requests
+reach Flask without that layer. See the [API contract](docs/api_spec.yaml).
 
 ## Operations
 
-Canonical installation layout:
+The standard layout keeps the checkout in `/opt/edge-sec-agent/app/current`, the
+Python environment in `app/venv` and persistent `data/`, `reports/`, `backups/`
+and `config/` outside the checkout. The separately provisioned `secrets.env`
+also stays outside Git.
 
-```text
-/opt/edge-sec-agent/
-├── app/current/       Versioned repository and scripts
-├── app/venv/          Application Python environment
-├── config/            Non-secret runtime environment
-├── data/              SQLite database and update metadata
-├── reports/           Generated security reports
-├── backups/           Verified backups
-├── logs/              Service-owned runtime logs
-└── secrets.env        Local secrets, excluded from Git
-```
-
-Use the operations and recovery runbooks for deployment, restore and incident
-procedures:
-
-- [`docs/OPERATIONS.md`](docs/OPERATIONS.md)
-- [`docs/RECOVERY_RUNBOOK.md`](docs/RECOVERY_RUNBOOK.md)
-- [`docs/HONEYPOT.md`](docs/HONEYPOT.md)
-- [`docs/RAG.md`](docs/RAG.md)
-
-### Backup
-
-```bash
-sudo /opt/edge-sec-agent/app/current/scripts/backup_state.sh
-```
-
-### Restore
-
-Backups include SQLite data, reports, a manifest and SHA-256 checksums. The
-SQLite snapshot includes committed WAL transactions and passes
-`PRAGMA integrity_check` before publication. Follow the
-[recovery runbook](docs/RECOVERY_RUNBOOK.md#5-restaurar-datos-persistentes) to
-pause the agent and watchdog, restore the files and restart the service.
-
-### Opt-in safe updates
-
-```bash
-sudo mkdir -p /etc/edge-sec-agent
-sudo touch /etc/edge-sec-agent/update.enabled
-sudo systemctl enable --now edge-sec-agent-update.timer
-```
-
-The updater rejects dirty local repositories, locks concurrent executions,
-creates a backup before changing the checkout and validates the target commit.
-If validation, restart or the health check fails, it restores the prior checkout
-and restarts the previous version if a service restart was attempted.
+- **Back up.** Run `sudo systemctl start edge-sec-agent-backup.service`. Inspect its result and the timestamped backup directory. The SQLite backup API includes committed WAL data. Reports are archived separately. Keep an independent copy for storage failure and back up configuration, secrets and the optional RAG index separately.
+- **Restore.** Select the snapshot by date. Restoring it can replace newer committed data. Pause producers, watchdog and timers, then wait for running jobs and exclude external clients. The persistent cooperative lock and recovery marker protect participating processes. Follow the [restore and recovery procedure](docs/RECOVERY_RUNBOOK.md#5-restaurar-datos-persistentes) before reopening access.
+- **Update.** Integrate on `main` and deploy from `stable`. The updater backs up the old state, validates the candidate, restarts the agent and checks global health. An unsuccessful update attempts to roll back the checkout. Restoring application data is a separate operator decision. See the [update procedure](docs/OPERATIONS.md#actualización-automática-segura-opt-in).
 
 ## Development and testing
 
-The API and development tests run on Linux with Python 3.11 or newer. ARM64 and
-systemd are required for the DietPi deployment, while Ollama is optional for
-local development.
-
+From a Linux checkout, use a virtual environment. CI uses Python 3.11.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt -r requirements-dev.txt
-
-.venv/bin/pytest tests/ -q
-.venv/bin/pytest tests/ -m integration -q
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
+.venv/bin/python -m pytest -q tests/
+.venv/bin/python -m pytest -q tests/ -m integration
 .venv/bin/ruff check src/ tests/
-.venv/bin/mypy src/ --ignore-missing-imports
-python3 -m compileall src/
-(for script in scripts/*.sh install.sh; do bash -n "$script" || exit; done)
+.venv/bin/python -m mypy src/ --ignore-missing-imports
 ```
 
-To start the API with an isolated development database, run from the checkout:
+To try the API with disposable state, run the following from the checkout.
+From a second terminal, check `curl -fsS http://127.0.0.1:5000/readyz`.
+Stop Gunicorn with Ctrl+C when finished.
 
 ```bash
 demo_dir=$(mktemp -d)
-EDGE_DB_PATH="$demo_dir/history.db" .venv/bin/gunicorn --bind 127.0.0.1:5000 wsgi:app
+PATH="$PWD/.venv/bin:$PATH" EDGE_DATA_DIR="$demo_dir" EDGE_DB_PATH="$demo_dir/history.db" \
+  REPORTS_DIR="$demo_dir/reports" .venv/bin/gunicorn --bind 127.0.0.1:5000 wsgi:app
 ```
 
-From another terminal, use `curl --fail http://127.0.0.1:5000/readyz` to verify
-SQLite and `curl --fail http://127.0.0.1:5000/v1/models` to verify the API.
-Stop Gunicorn with Ctrl+C when finished.
+## Further reading
 
-To install commit checks locally:
-
-```bash
-pip install pre-commit
-pre-commit install
-pre-commit run --all-files
-```
-
-The CI pipeline validates Python, shell syntax and systemd units on both
-`ubuntu-latest` and a native ARM64 runner. An integration test executes the real
-agent binary with isolated database and report paths.
-
-## Security model and limitations
-
-- Secrets must remain outside Git, with restrictive ownership and permissions.
-- Nginx authentication protects the HTTP administration plane.
-- Gunicorn and Ollama are only reachable through loopback.
-- Tailscale restricts administrative and honeypot ingress.
-- systemd uses a non-login service user, `ProtectHome=true`,
-  `ProtectSystem=strict` and restricted writable paths where applicable.
-- A firewall unit does not flush unrelated Tailscale or Docker chains.
-- CI validates architecture compatibility but cannot replace host-specific
-  thermal, network and hardware testing.
-- The RAG CLI is intentionally isolated from the production virtual environment.
-- Current RAG responses are suitable for delayed, factual log consultation, not
-  real-time incident analysis.
-- The repository history has been purged of legacy secrets, but GitHub objects
-  retained by the platform or external clones are outside repository control.
-- One non-secret bloat artifact remains in Git history pending an explicit,
-  owner-approved `filter-repo` operation.
-
-## Roadmap
-
-The prioritized backlog is documented in [`docs/ROADMAP.md`](docs/ROADMAP.md).
-The next safe improvements are:
-
-1. Rehearse installation and recovery on a fresh DietPi image.
-2. Measure RAG memory, temperature and latency under load on the 4 GB board.
-3. Add contract tests for `docs/api_spec.yaml`.
-4. Expand integration coverage beyond the chat report path.
-5. Add Telegram threshold alerts for temperature, RAM and security score.
-6. Add an optional Grafana/Prometheus node for dashboards.
-7. Integrate the isolated Cowrie RAG as an opt-in API feature only after
-   capacity and performance validation.
-
-## Project documentation
-
-| Document | Description |
-|---|---|
-| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Deployment, services and firewall operation |
-| [`docs/RECOVERY_RUNBOOK.md`](docs/RECOVERY_RUNBOOK.md) | Backup and recovery procedures |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Design decisions and request flow |
-| [`docs/HONEYPOT.md`](docs/HONEYPOT.md) | Cowrie installation, evidence and limitations |
-| [`docs/RAG.md`](docs/RAG.md) | Isolated Cowrie RAG architecture and usage |
-| [`docs/api_spec.yaml`](docs/api_spec.yaml) | OpenAPI 3.0.3 REST contract |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Prioritized improvements |
-
-## License
-
-Distributed under the MIT License. See [`LICENSE`](LICENSE).
+- [Installation](docs/SETUP.md) · [Architecture](docs/ARCHITECTURE.md) · [Operations](docs/OPERATIONS.md) · [Recovery](docs/RECOVERY_RUNBOOK.md)
+- [Cowrie](docs/HONEYPOT.md) · [Local RAG](docs/RAG.md) · [Roadmap](docs/ROADMAP.md)
+- [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

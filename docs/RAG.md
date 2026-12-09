@@ -2,9 +2,9 @@
 
 Consulta en lenguaje natural de los eventos de Cowrie usando generación aumentada por recuperación (RAG), **sin PyTorch** y **sin tocar la API de producción**.
 
-## Decisión de diseño (por qué NO ChromaDB + sentence-transformers)
+## Requisitos de la instalación de referencia
 
-La Orange Pi Zero 3 tiene **3.9 GB de RAM y 0 swap** (ARM64). El plan inicial (ChromaDB + `sentence-transformers`) arrastra **PyTorch** (cientos de MB a disco y RAM alta en ARM64) y añade `onnxruntime`. Sumado a Ollama generando, con 0 swap, un OOM puede tumbar `edge-sec-agent` u Ollama.
+En el ensayo de octubre de 2026, la Orange Pi Zero 3 tenía **3.9 GB de RAM y 0 swap** (ARM64). El plan inicial (ChromaDB + `sentence-transformers`) arrastra **PyTorch** (cientos de MB a disco y RAM alta en ARM64) y añade `onnxruntime`. Sumado a Ollama generando, con 0 swap, un OOM puede tumbar `edge-sec-agent` u Ollama.
 
 Alternativa adoptada, mucho más ligera:
 
@@ -65,17 +65,17 @@ Variables de entorno:
 ## Evidencia (2026-10-17)
 
 - `ingest`: **73 eventos** indexados; `cowrie_vec.db` = 3.1 MB; ~2 min (una llamada de embedding por evento, ~1.5 s c/u).
-- Digest determinista (exacto): 4 logins exitosos (`127.0.0.1` ×2, `100.109.41.91`, `100.125.181.114`) y 4 comandos (`id`, `uname -a; id; echo pwned`, `ls -la`, `whoami`).
+- El digest de la prueba controlada contó cuatro accesos y cuatro comandos de tres orígenes locales o de la tailnet.
 - `ask` (config por defecto, `RAG_TOP_K=0`, `RAG_MAX_TOKENS=220`): respuesta correcta con las **3 IPs** y los comandos reales; ~3 min.
 
-## Limitaciones honestas
+## Límites observados
 
 - **Rendimiento**: CPU pura a ~1.3 tok/s. Una respuesta tarda ~1.5–3 min. Es una herramienta de consulta diferida, **no** interactiva en tiempo real.
 - **`tinyllama:1.1b` no sirve** para QA factual (dijo "3 logins" cuando eran 4). Se cambió a `qwen2.5:1.5b`.
 - **Truncado**: con `RAG_MAX_TOKENS` bajo (p. ej. 120) la respuesta puede cortarse a media línea.
 - **Prompt grande = lento**: la *prompt eval* en CPU domina; por eso el default usa `RAG_TOP_K=0` (solo digest). Subir el top-k añade fragmentos y dispara el tiempo.
 
-## Estado
+## Alcance del componente
 
-- Fase 2 (CLI aislado): **completada y validada**.
+- La evidencia de octubre corresponde al CLI aislado. La verificación de servicios posterior figura en el [README](../README.md#reference-deployment).
 - Fase 3 (integración en `src/sec_web.py`, `/v1/chat/completions`): **pendiente de autorización del owner**. Requiere backup previo de `src/sec_web.py` y no se ha iniciado.
