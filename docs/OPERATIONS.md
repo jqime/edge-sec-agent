@@ -2,12 +2,7 @@
 
 ## Objetivo
 
-Este documento define una ruta reproducible para desplegar y operar `edge-sec-agent` en Orange Pi / Debian ARM64 separando:
-
-- **Código versionado:** `/opt/edge-sec-agent/app/current`
-- **Configuración y secrets fuera de Git:** `/opt/edge-sec-agent/config`
-- **Datos persistentes:** `/opt/edge-sec-agent/data`
-- **Reportes y backups:** `/opt/edge-sec-agent/reports`, `/opt/edge-sec-agent/backups`
+Rutas y procedimientos de la instalación nativa en DietPi. Para instalar por primera vez, consulta la [guía de instalación](SETUP.md).
 
 ## Jerarquía de rutas
 
@@ -37,7 +32,9 @@ sobreescritura por variable de entorno:
 > Requiere root y Debian/DietPi ARM64.
 
 ```bash
-sudo /opt/edge-sec-agent/app/current/scripts/bootstrap_debian_arm64.sh \
+git clone --branch stable https://github.com/jqime/edge-sec-agent.git
+cd edge-sec-agent
+sudo ./scripts/bootstrap_debian_arm64.sh \
   --repo-url https://github.com/jqime/edge-sec-agent.git \
   --channel stable
 ```
@@ -57,18 +54,16 @@ Units del repositorio (`systemd/`) y estado esperado en el host:
 |---|---|---|
 | `edge-sec-agent.service` | Sí | enabled/active (API Gunicorn, `User=edgesec`) |
 | `edge-firewall.service` | Sí | enabled/active (oneshot, firewall idempotente) |
-| `edge-sec-agent-health.timer` + `.service` | Sí | enabled/active (watchdog cada 2 min) |
-| `edge-sec-agent-backup.timer` + `.service` | Sí | enabled/active (backup horario) |
-| `edge-sec-agent-update.timer` + `.service` | **No** | **opt-in OFF** (ver sección) |
+| `edge-sec-agent-health.timer` + `.service` | Sí | timer habilitado al instalar, oneshot cada 2 min |
+| `edge-sec-agent-backup.timer` + `.service` | Sí | timer habilitado al instalar, oneshot horario |
+| `edge-sec-agent-update.timer` + `.service` | Sí | timer opt-in, deshabilitado por defecto |
 
 Los `ExecStart` y `WorkingDirectory` usan el layout canónico
 `/opt/edge-sec-agent/app/current` y el entorno
 `/opt/edge-sec-agent/app/venv`. El bootstrap instala las units desde el
 checkout versionado para evitar rutas antiguas o dependencias de `/root`.
 
-> El unit `edge-sec-agent-staging.service` (`:5001`) fue **retirado**: era un
-> checkout duplicado no versionado. Backup en
-> `/var/backups/edge-sec-agent/staging-<timestamp>`.
+El bootstrap habilita los timers de salud y backup para el arranque. Para iniciar ambos en el arranque actual tras la primera instalación, usa `sudo systemctl start edge-sec-agent-health.timer edge-sec-agent-backup.timer`. Los servicios oneshot pueden quedar inactivos entre ejecuciones correctas.
 
 Verificar timers:
 
@@ -78,11 +73,10 @@ systemctl status edge-sec-agent-health.timer edge-sec-agent-backup.timer --no-pa
 journalctl -u edge-sec-agent-health.service -n 5 --no-pager
 ```
 
-Ejecutar manualmente / deshabilitar:
+Para crear una copia puntual:
 
 ```bash
-sudo systemctl start edge-sec-agent-backup.service     # backup puntual
-sudo systemctl disable --now edge-sec-agent-health.timer edge-sec-agent-backup.timer
+sudo systemctl start edge-sec-agent-backup.service
 ```
 
 Validación recomendada:
@@ -122,14 +116,14 @@ sudo /opt/edge-sec-agent/app/current/scripts/backup_state.sh
 ```
 
 Sigue el [runbook de recuperación](RECOVERY_RUNBOOK.md#5-restaurar-datos-persistentes)
-para detener el agente y el watchdog, restaurar la copia y reabrir el servicio.
+para detener los temporizadores, esperar a los trabajos en curso, excluir clientes externos y validar la restauración antes de reabrir el servicio.
 
 La copia de SQLite incluye las transacciones confirmadas en el WAL. El backup incorpora los informes, checksums SHA-256 y una verificación con `PRAGMA integrity_check`.
 
 ## Watchdog y observabilidad
 
 - `scripts/health_watchdog.sh` comprueba la ruta ligera `/livez`. El diagnóstico de SQLite y Ollama está en `/v1/global/health`.
-- Si falla, reinicia únicamente `edge-sec-agent` y registra el fallo.
+- Si falla la sonda de vida, reinicia únicamente `edge-sec-agent` y registra el fallo.
 - `/metrics` exporta uptime, requests, errores HTTP, estado de Ollama, última actualización y commit.
 
 ## Firewall (IPv4 + IPv6)
@@ -145,7 +139,9 @@ Reglas (IPv4 e IPv6 en espejo):
 - `ACCEPT` tcp 5000 y 11434 desde loopback (`127.0.0.1` / `::1`)
 - `DROP` tcp 5000 y 11434 para el resto
 - `ACCEPT` tcp 2222 entrando por `tailscale0` (SSH Dropbear)
+- `ACCEPT` tcp 2223 por `tailscale0` (Cowrie opcional) y `DROP` para el resto
 - `DROP` tcp 2222 para el resto
+- `ACCEPT` tcp 2223 por `tailscale0` (Cowrie opcional) y `DROP` para el resto
 - `DROP` tcp 22
 
 Aplicar / simular / revertir:
@@ -159,7 +155,7 @@ sudo /opt/edge-sec-agent/app/current/scripts/apply_firewall.sh --remove  # rollb
 Instalar y activar la persistencia:
 
 ```bash
-sudo cp /opt/edge-sec-agent/systemd/edge-firewall.service /etc/systemd/system/
+sudo cp /opt/edge-sec-agent/app/current/systemd/edge-firewall.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now edge-firewall.service
 systemctl status edge-firewall --no-pager
@@ -193,7 +189,7 @@ Tareas sin root (`edgesec`):
 - ejecución de Gunicorn/API
 - lectura/escritura de datos y reportes en rutas permitidas
 
-No se incluyen secretos en Git. Use `/opt/edge-sec-agent/config/edge-sec-agent.env` y almacénelos fuera del repositorio.
+Guarda la configuración ordinaria en `config/edge-sec-agent.env` y los secretos en el fichero separado indicado en la tabla de rutas.
 
 ## CI cross-arch (x86_64 + ARM64)
 
@@ -207,16 +203,6 @@ El test `@pytest.mark.integration` (`test_chat_integration_runs_real_agent`) se 
 Notas:
 
 - El test de integración es hardware-agnostic: aísla BD y reportes con `tmp_path`/`monkeypatch` y degrada con gracia si falta `/sys/class/thermal`.
-- Los runners ARM64 nativos de GitHub están disponibles para repositorios públicos. Si el label `ubuntu-24.04-arm` no estuviera disponible, el fallback es QEMU:
-
-```yaml
-- uses: docker/setup-qemu-action@v3
-- uses: actions/setup-python@v5
-  with:
-    python-version: '3.11'
-    architecture: 'arm64'
-```
-
 ## Disponibilidad y capacidad
 
 - `/livez` confirma que el proceso responde. Es la comprobación del watchdog.

@@ -9,14 +9,14 @@
 ## 2) Clonar repositorio
 
 ```bash
-git clone https://github.com/jqime/edge-sec-agent.git
+git clone --branch stable https://github.com/jqime/edge-sec-agent.git
 cd edge-sec-agent
 ```
 
 ## 3) Restaurar configuración/secrets fuera de Git
 
 - Restaurar `/opt/edge-sec-agent/config/edge-sec-agent.env` desde un backup seguro.
-- Restaurar credenciales TLS/Basic Auth fuera del repositorio.
+- Recuperar por separado `/opt/edge-sec-agent/secrets.env` y las credenciales de TLS y Basic Auth. La copia del agente cubre SQLite e informes.
 
 ## 4) Ejecutar bootstrap
 
@@ -26,36 +26,53 @@ sudo ./scripts/bootstrap_debian_arm64.sh --channel stable
 
 ## 5) Restaurar datos persistentes
 
-En el layout estándar, selecciona el directorio real del backup y detén el
-watchdog y el agente antes de copiar los archivos. Si la actualización
-automática está activa, detenla durante la restauración.
+Identifica la fecha de la copia y qué escrituras posteriores sustituirá. Reserva espacio para la preparación y la reversión. Registra el estado inicial del agente y de cada temporizador con `systemctl is-active` e `is-enabled`. Los pasos siguientes corresponden al layout estándar. Si personalizaste rutas, confirma las mismas rutas efectivas de datos e informes en el servicio, backup y restaurador antes de continuar.
 
-```bash
-backup_dir=/opt/edge-sec-agent/backups/REEMPLAZAR_POR_EL_BACKUP
-sudo systemctl stop edge-sec-agent-health.timer edge-sec-agent-health.service
-sudo systemctl stop edge-sec-agent
-sudo /opt/edge-sec-agent/app/current/scripts/restore_state.sh "$backup_dir"
-sudo chown edgesec:edgesec /opt/edge-sec-agent/data/history.db
-sudo systemctl start edge-sec-agent edge-sec-agent-health.timer
-```
+1. Abre la ventana de mantenimiento y detén la entrada de nuevas operaciones, incluidos clientes externos, tareas cron y productores manuales. Detén los temporizadores para evitar nuevas ejecuciones.
 
-El comando `chown` corresponde a los backups que incluyen la base de datos.
-Ejecuta cada paso después de comprobar que el anterior terminó correctamente.
+   ```bash
+   sudo systemctl stop edge-sec-agent-health.timer edge-sec-agent-backup.timer edge-sec-agent-update.timer
+   systemctl list-jobs --no-pager
+   systemctl show edge-sec-agent-{health,backup,update}.service -p Id -p ActiveState -p SubState -p Result
+   ```
+
+   Espera a que termine cualquier trabajo en curso. Repite ambas consultas hasta que las tres unidades estén inactivas y sin trabajos en cola. Investiga cualquier fallo antes de continuar. Interrumpir un actualizador en curso podría cortar su reversión.
+
+2. Detén el agente. Mantén detenidos los clientes externos durante toda la ventana. Si necesitas preservar el estado actual, haz ahora una copia independiente y verifícala antes de sustituirlo.
+
+   ```bash
+   sudo systemctl stop edge-sec-agent.service
+   systemctl show edge-sec-agent.service -p ActiveState -p SubState
+   ```
+
+3. Selecciona una copia de procedencia conocida e inmutable. Comprueba que incluye los componentes esperados. Desde una shell con acceso al backup, contrasta su manifiesto, verifica los checksums y ejecuta el restaurador solo si la verificación termina correctamente.
+
+   ```bash
+   backup_dir=/opt/edge-sec-agent/backups/REEMPLAZAR_POR_EL_BACKUP
+   (cd "$backup_dir" && sha256sum -c SHA256SUMS) &&
+     sudo /opt/edge-sec-agent/app/current/scripts/restore_state.sh "$backup_dir"
+   ```
+
+   Ante error, mantén cerrada la ventana y sigue [la recuperación tras un fallo](#activación-y-recuperación-tras-un-fallo). Conserva el archivo permanente `.edge-maintenance.lock`. Un fallo con marcador pendiente requiere intervención antes de reabrir el acceso.
 
 ## 6) Validar salud y servicios
 
+Comprueba la ausencia del marcador `data/.edge-restore` y verifica los contenidos de SQLite e informes contra la copia elegida. Comprueba que `edgesec` puede leer y escribir en los destinos activos. Si se creó `history.db` como root y el servicio usa el propietario estándar, corrígelo con `sudo chown edgesec:edgesec /opt/edge-sec-agent/data/history.db`.
+
+Si el agente estaba en servicio, arráncalo y verifica las sondas antes de admitir clientes.
+
 ```bash
-systemctl --failed --no-pager
-systemctl status edge-sec-agent edge-sec-agent-backup.timer edge-sec-agent-health.timer --no-pager
-curl --fail --silent http://127.0.0.1:5000/v1/global/health
-curl --fail --silent http://127.0.0.1:5000/metrics
+sudo systemctl start edge-sec-agent.service
+curl -fsS --max-time 5 http://127.0.0.1:5000/livez
+curl -fsS --max-time 10 http://127.0.0.1:5000/readyz
+curl -sS --max-time 10 -w '\nHTTP %{http_code}\n' http://127.0.0.1:5000/v1/global/health
 ```
+
+Un 503 global puede señalar un fallo de Ollama incluso con SQLite listo. Contrasta el diagnóstico con el estado anterior.
 
 ## 7) Volver a producción
 
-1. Verificar reverse proxy + TLS + Basic Auth en Nginx.
-2. Verificar que backend y Ollama no estén expuestos públicamente.
-3. Habilitar update timer solo si está validado (`/etc/edge-sec-agent/update.enabled`).
+Restablece únicamente los temporizadores, productores y accesos que estaban activos al abrir la ventana. Comprueba la próxima ejecución de los temporizadores de backup y salud, y verifica el acceso habitual a través del proxy. Deja registrado el directorio de la copia restaurada, el resultado y cualquier incidencia.
 
 ## 8) Política de firewall
 
@@ -94,7 +111,7 @@ directorio `$EDGE_DATA_DIR/.edge-restore` bloquea nuevos intentos (por defecto
    la API de backup de SQLite. Si el destino no existía, aparta la base creada
    junto con sus archivos auxiliares una vez cerradas las conexiones.
 4. Verifica los datos e informes, conserva la evidencia de recuperación fuera
-   de las rutas activas y solo entonces retira el bloqueo y reanuda servicios.
+   de las rutas activas y solo entonces retira el marcador de recuperación `.edge-restore` y reanuda los servicios autorizados. Conserva siempre el archivo `.edge-maintenance.lock`.
 
 Este procedimiento cubre fallos de proceso bajo mantenimiento exclusivo. Un
 corte eléctrico puede afectar la persistencia de los renombrados y marcadores;
