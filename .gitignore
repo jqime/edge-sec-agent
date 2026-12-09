@@ -53,3 +53,6 @@ update.lock
 data/cowrie_alert.state
 data/cowrie_alert.seen
 data/cowrie_alert.lock
+
+# Persistent advisory lock used by local development
+data/.edge-maintenance.lock

@@ -38,6 +38,13 @@ if [[ ! -d "$APP_DIR/.git" ]]; then
   exit 1
 fi
 
+source "$(dirname "${BASH_SOURCE[0]}")/maintenance.sh"
+maintenance_data="${EDGE_DATA_DIR:-$INSTALL_ROOT/data}"
+if [[ -z "${EDGE_DATA_DIR:-}" && -z "${EDGE_INSTALL_ROOT:-}" && -n "${EDGE_DB_PATH:-}" ]]; then
+  maintenance_data="$(dirname "$EDGE_DB_PATH")"
+fi
+edge_maintenance_lock "$maintenance_data" || exit 75
+
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
   echo "Ya hay una actualización en curso." >&2
@@ -75,7 +82,7 @@ for tool in ruff mypy pytest; do
   fi
 done
 
-"$APP_DIR/scripts/backup_state.sh"
+EDGE_PARENT_SHARED_FD="$edge_lock_fd" "$APP_DIR/scripts/backup_state.sh"
 
 wait_for_health() {
   local attempt

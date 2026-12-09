@@ -10,11 +10,13 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from src.maintenance import data_directory, shared
+
 logger = logging.getLogger("edge-sec-agent.db")
 
 DB_PATH = os.environ.get(
     "EDGE_DB_PATH",
-    os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "history.db"),
+    str(data_directory() / "history.db"),
 )
 
 
@@ -58,6 +60,7 @@ def _migrate_schema() -> None:
         conn.close()
 
 
+@shared()
 def init_db() -> None:
     conn = _get_conn()
     try:
@@ -87,6 +90,7 @@ def init_db() -> None:
         conn.close()
 
 
+@shared()
 def insert_metric(
     score: int | None = None,
     ssh_failures: int | None = None,
@@ -123,6 +127,7 @@ def insert_metric(
         conn.close()
 
 
+@shared()
 def get_metrics(limit: int = 100, order: str = "DESC") -> list[dict[str, Any]]:
     conn = _get_conn()
     try:
@@ -138,6 +143,7 @@ def get_metrics(limit: int = 100, order: str = "DESC") -> list[dict[str, Any]]:
         conn.close()
 
 
+@shared()
 def get_latest() -> dict[str, Any] | None:
     conn = _get_conn()
     try:
@@ -150,6 +156,7 @@ def get_latest() -> dict[str, Any] | None:
         conn.close()
 
 
+@shared()
 def get_last_days_scores(days: int = 7) -> list[dict[str, Any]]:
     start = (datetime.now(timezone.utc) - timedelta(days=days - 1)).strftime("%Y-%m-%d")
     conn = _get_conn()
@@ -175,6 +182,7 @@ def get_last_days_scores(days: int = 7) -> list[dict[str, Any]]:
         conn.close()
 
 
+@shared()
 def prune_old_metrics(days: int = 30) -> int:
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     conn = _get_conn()
