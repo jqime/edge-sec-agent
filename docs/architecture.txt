@@ -1,99 +1,22 @@
-┌─────────────────────────────────────────────────────────────────────────┐
-│                    EDGE SEC AGENT — ARQUITECTURA DE RED                  │
-│             Orange Pi Zero 3 — ARM64 / Debian 13 (trixie)                │
-│                        Estado: v1.1.0 (post-remediación)                 │
-└─────────────────────────────────────────────────────────────────────────┘
+Edge Security Agent · instalación nativa de referencia (DietPi ARM64)
 
-                        INTERNET                    TAILSCALE (VPN)
-                           │                              │
-                (Puerto 8443 — HTTPS/TLS 1.2/1.3)   (Puerto 2222 — SSH)
-                (Rate limit 5 req/s, burst 10)      (solo interfaz tailscale0)
-                           │                              │
-                           ▼                              ▼
-                 ╔══════════════════╗          ╔══════════════════╗
-                 ║   NGINX Proxy    ║          ║  Dropbear SSH    ║
-                 ║ (Reverse Proxy)  ║          ║   (:2222)        ║
-                 ║  Basic Auth      ║          ╚══════════════════╝
-                 ║  Security Hdrs   ║
-                 ╚══════════════════╝
-                           │ proxy_pass → 127.0.0.1:5000
-                           ▼
-                 ╔══════════════════╗
-                 ║ Gunicorn / WSGI  ║   ← usuario edgesec
-                 ║ (loopback :5000) ║   ← ProtectHome=true, ProtectSystem=strict
-                 ╚══════════════════╝
-                           │
-                           ▼
-                 ╔══════════════════╗        ┌──────────────────────┐
-                 ║   Flask API      ║───────▶│  Ollama (loopback    │
-                 ║  (sec_web.py)    ║        │  :11434) · LLM local │
-                 ╚══════════════════╝        └──────────────────────┘
-                           │
-                           ▼
-                 ╔══════════════════╗
-                 ║   SQLite DB      ║   (data/history.db · WAL · poda 30d)
-                 ╚══════════════════╝
+Cliente HTTPS
+    -> Nginx :8443 (TLS, Basic Auth, límite de peticiones)
+        -> Gunicorn 127.0.0.1:5000 (systemd, usuario edgesec)
+            -> Flask: sondas, métricas, panel e informes
+                -> sec-agent --security: SQLite y directorio de informes
 
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        PUERTOS Y SERVICIOS                              │
-├─────────────────────────────────────────────────────────────────────────┤
-│                                                                          │
-│  :22   (TCP)  → iptables DROP (IPv4 + IPv6)     — legacy, cerrado        │
-│  :2222 (TCP)  → Dropbear SSH — solo desde tailscale0                     │
-│  :8443 (TCP)  → Nginx HTTPS (TLS 1.2/1.3 + Basic Auth + rate limit)     │
-│  :5000 (TCP)  → Gunicorn/Flask — solo loopback 127.0.0.1                 │
-│  :11434(TCP)  → Ollama — solo loopback 127.0.0.1                        │
-│  :41641(UDP)  → Tailscale (WireGuard)                                    │
-│                                                                          │
-│  Servicios systemd: edge-sec-agent · nginx · fail2ban · tailscaled ·     │
-│                     ollama · dropbear                                    │
-│  Timers: edge-sec-agent-health.timer · edge-sec-agent-backup.timer       │
-│          (edge-sec-agent-update.timer: opt-in, OFF por defecto)          │
-│                                                                          │
-└─────────────────────────────────────────────────────────────────────────┘
+Administración en la tailnet -> Dropbear :2222
+Sensor opcional en la tailnet -> Cowrie :2223 -> log local
+    -> resumen agregado de Flask
+    -> alertas Telegram, si están configuradas
+    -> CLI RAG bajo demanda, con índice propio y Ollama en loopback :11434
 
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        CAPAS DE SEGURIDAD                               │
-├─────────────────────────────────────────────────────────────────────────┤
-│                                                                          │
-│  L4 (Red)        iptables — DROP :22; :5000/:11434 solo loopback;        │
-│                  :2222 solo tailscale0 (unit edge-firewall, idempotente) │
-│  L4 (Red)        fail2ban — jails sshd y nginx-http-auth                 │
-│  L7 (Aplicación) Nginx — TLS 1.2/1.3, Basic Auth, rate limiting, headers │
-│  L7 (Aplicación) Flask — validación de credenciales, lógica de negocio   │
-│  Proceso         systemd — ProtectHome=true, ProtectSystem=strict,       │
-│                  NoNewPrivileges, usuario sin privilegios (edgesec)      │
-│                                                                          │
-└─────────────────────────────────────────────────────────────────────────┘
+Watchdog   -> /livez
+Backup     -> copia SQLite, archivo de informes y SHA256SUMS
+Restore    -> bloqueo exclusivo, preparación y activación en mantenimiento
+Update     -> backup, validación de stable, reinicio y comprobación de salud
 
-┌─────────────────────────────────────────────────────────────────────────┐
-│                     ENDPOINTS REST (Nginx :8443)                        │
-├─────────────────────────────────────────────────────────────────────────┤
-│  GET  /                       Página índice                             │
-│  GET  /v1/global/health       Health JSON (SQLite + Ollama)             │
-│  GET  /metrics                Métricas Prometheus                       │
-│  GET  /api/metrics            Métricas de seguridad (cálculo en vivo)   │
-│  GET  /v1/models              Lista de modelos (formato OpenAI)         │
-│  POST /v1/chat/completions    Ejecuta el agente y devuelve el informe   │
-│  POST /ask                    Consulta de seguridad (informe)           │
-└─────────────────────────────────────────────────────────────────────────┘
-
-Flujo de una petición HTTPS:
-
-  Cliente externo
-      │  GET https://<ip>:8443/api/metrics
-      ▼
-  [Nginx:8443]  TLS 1.2/1.3 → Basic Auth → rate limit → security headers
-      │  proxy_pass → http://127.0.0.1:5000
-      ▼
-  [Gunicorn:5000]  Flask procesa la ruta → agent.py (métricas del sistema)
-      │
-      ▼
-  [SQLite]  get_latest() → JSON con score, ssh_failures, open_ports, temp, RAM
-      │
-      ▼
-  Respuesta ← Nginx ← Gunicorn ← Flask ← Cliente
-
-Notas:
-  · CI cross-arch: ubuntu-latest (x86_64) + ubuntu-24.04-arm (ARM64 nativo).
-  · herramientas no soportadas movidas a legacy/ (mcp_tools y scripts).
+La exposición efectiva depende de las interfaces, del orden de las reglas del
+host y de la red. Nginx aporta la autenticación para el acceso HTTP remoto.
+Diseño: docs/ARCHITECTURE.md · Rutas HTTP: docs/api_spec.yaml

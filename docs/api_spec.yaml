@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Edge Security Agent API
-  description: Contrato de servicios REST para el monitoreo de métricas analíticas de seguridad perimetral.
+  description: API del nodo. El proxy Nginx de referencia exige Basic Auth sobre HTTPS. Las llamadas directas al backend de loopback omiten el proxy.
   version: 1.3.0
 paths:
   /:
@@ -28,7 +28,7 @@ paths:
         '200':
           description: SQLite disponible.
         '503':
-          description: SQLite ausente o con error de integridad.
+          description: SQLite ausente, con error de integridad o en mantenimiento.
   /v1/global/health:
     get:
       summary: Endpoint de Health Check
@@ -61,7 +61,7 @@ paths:
                       ollama_latency_ms:
                         type: number
         '503':
-          description: Salud degradada por recursos o dependencias.
+          description: Salud degradada por recursos o dependencias, o acceso a datos bloqueado por mantenimiento.
         '401':
           description: Credenciales inválidas o ausentes.
   /metrics:
@@ -69,6 +69,8 @@ paths:
       summary: Endpoint de Métricas Prometheus
       description: Expone métricas de infraestructura en formato nativo de texto para Prometheus.
       responses:
+        '503':
+          description: Acceso a datos bloqueado por mantenimiento.
         '200':
           description: Métricas consumidas con éxito.
           content:
@@ -101,8 +103,8 @@ paths:
                     type: number
   /v1/models:
     get:
-      summary: Lista de modelos disponibles
-      description: Retorna los modelos de lenguaje disponibles en formato compatible con OpenAI.
+      summary: Identificador del servicio de informes
+      description: Anuncia el identificador de informe sec-agent con un listado de estilo OpenAI. El inventario de Ollama se consulta en su propio servicio.
       responses:
         '200':
           description: Lista de modelos.
@@ -172,7 +174,10 @@ paths:
                         type: string
                 stream:
                   type: boolean
+                  description: La respuesta siempre se entrega como un único documento JSON.
       responses:
+        '503':
+          description: Acceso a datos bloqueado por mantenimiento.
         '400':
           description: Estructura de petición incompatible.
         '200':
@@ -208,6 +213,8 @@ paths:
                 pregunta:
                   type: string
       responses:
+        '503':
+          description: Acceso a datos bloqueado por mantenimiento.
         '400':
           description: Estructura de petición incompatible.
         '200':

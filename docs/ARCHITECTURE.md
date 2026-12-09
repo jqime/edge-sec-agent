@@ -12,7 +12,7 @@ la RAM, escribe la medición en SQLite y devuelve un informe. La API entrega ese
 informe como JSON en una sola respuesta.
 
 `/livez` comprueba si el proceso HTTP responde. `/v1/global/health` informa del
-hardware, Ollama y SQLite. `/metrics` expone datos para Prometheus y
+hardware, Ollama y SQLite. `/readyz` comprueba la disponibilidad de SQLite independientemente de Ollama. `/metrics` expone datos para Prometheus y
 `/api/honeypot/summary` resume los eventos de Cowrie.
 
 ## Análisis local de Cowrie
@@ -28,3 +28,5 @@ del contexto y de la carga de la placa.
 El despliegue de referencia en DietPi usa systemd y un entorno virtual Python.
 El [manual de operaciones](OPERATIONS.md) describe sus rutas, unidades,
 actualizaciones y copias de seguridad.
+
+La autenticación HTTP reside en el proxy Nginx. La API y las herramientas que acceden a SQLite o a los informes usan un bloqueo cooperativo. El restaurador lo adquiere en modo exclusivo. Los clientes externos requieren una ventana de mantenimiento. El [runbook de recuperación](RECOVERY_RUNBOOK.md) describe la activación y la reversión.
