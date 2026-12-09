@@ -21,7 +21,15 @@ _project_root = os.path.dirname(os.path.dirname(__file__))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
-from src.database import get_last_days_scores, insert_metric
+from src.maintenance import MaintenanceError, shared
+
+try:
+    from src.database import get_last_days_scores, insert_metric
+except MaintenanceError as exc:
+    if __name__ == "__main__":
+        print(f"Mantenimiento: {exc}", file=sys.stderr)
+        sys.exit(75)
+    raise
 
 logger = logging.getLogger("edge-sec-agent.agent")
 
@@ -300,6 +308,7 @@ def _generate_html_recommendations(
     return recs
 
 
+@shared()
 def save_html_report(html_text: str) -> str:
     os.makedirs(REPORTS_DIR, exist_ok=True)
     path = os.path.join(
@@ -311,6 +320,7 @@ def save_html_report(html_text: str) -> str:
     return path
 
 
+@shared()
 def save_report(text: str) -> str:
     os.makedirs(REPORTS_DIR, exist_ok=True)
     path = os.path.join(
@@ -322,6 +332,7 @@ def save_report(text: str) -> str:
     return path
 
 
+@shared()
 def cmd_html() -> str:
     """Genera y guarda un informe HTML con gráfico de 7 días."""
     ssh = _count_ssh_failures()
@@ -337,6 +348,7 @@ def cmd_html() -> str:
     return path
 
 
+@shared()
 def cmd_security(json_output: bool = False) -> dict[str, Any]:
     """
     Ejecuta el análisis de seguridad completo: recolecta métricas,
@@ -403,4 +415,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except MaintenanceError as exc:
+        print(f"Mantenimiento: {exc}", file=sys.stderr)
+        sys.exit(75)

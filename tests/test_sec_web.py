@@ -380,3 +380,15 @@ def test_metrics_and_health_reuse_security_sample(client):
         assert client.get("/v1/global/health").get_json()["security_score"] == 80
         score.assert_called_once()
         banned.assert_called_once()
+
+
+@pytest.mark.parametrize(("route", "body"), [
+    ("/ask", ["invalid"]),
+    ("/ask", {"pregunta": 3}),
+    ("/v1/chat/completions", {"messages": [3]}),
+    ("/v1/chat/completions", {"messages": [{"role": "user", "content": ["x"]}]}),
+])
+def test_invalid_report_shape_rejected_before_agent(client, route, body):
+    with patch("src.sec_web.subprocess.run") as run:
+        assert client.post(route, json=body).status_code == 400
+        run.assert_not_called()

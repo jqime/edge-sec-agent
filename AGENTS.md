@@ -1,6 +1,8 @@
 # AGENTS.md
 
-## Estado actual
+## Estado registrado el 2026-10-17
+
+Para el estado actual, consulta el checkout, el workflow y los resultados de la ejecución local.
 
 - Última sesión: 2026-10-17 (Honeypot Cowrie)
 - Rama: main
