@@ -18,13 +18,6 @@ MAX_LEN=4096
 
 log() { printf '%s cowrie_alert: %s\n' "$(date -Is)" "$*" >&2; }
 
-[ -f "$COWRIE_LOG" ] || { log "log de Cowrie no encontrado: $COWRIE_LOG"; exit 0; }
-command -v python3 >/dev/null || { log "python3 no disponible"; exit 1; }
-mkdir -p "$STATE_DIR"
-
-exec 9>"$LOCK_FILE"
-flock -n 9 || { log "ya en ejecución (lock); salgo"; exit 0; }
-
 if [ -f "$SECRETS" ]; then
     set +eu
     . "$SECRETS" >/dev/null 2>&1 || true
@@ -33,12 +26,20 @@ fi
 TOKEN="${TELEGRAM_BOT_TOKEN:-}"
 CHAT_ID="${TELEGRAM_CHAT_ID:-}"
 
+if [ -z "$TOKEN" ] || [ -z "$CHAT_ID" ]; then
+    log "configure TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID para las alertas opcionales"
+    exit 78
+fi
+
+[ -f "$COWRIE_LOG" ] || { log "log de Cowrie no encontrado: $COWRIE_LOG"; exit 0; }
+command -v python3 >/dev/null || { log "python3 no disponible"; exit 1; }
+mkdir -p "$STATE_DIR"
+
+exec 9>"$LOCK_FILE"
+flock -n 9 || { log "ya en ejecución (lock); salgo"; exit 0; }
+
 send_telegram() {
     local text="$1"
-    if [ -z "$TOKEN" ] || [ -z "$CHAT_ID" ]; then
-        log "Telegram sin configurar (TOKEN/CHAT_ID vacíos); no envío"
-        return 0
-    fi
     local resp
     if [ "${#text}" -le "$MAX_LEN" ]; then
         resp="$(curl -sS --max-time 10 -X POST \

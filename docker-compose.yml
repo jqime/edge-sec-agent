@@ -5,7 +5,6 @@ services:
     hostname: flask
     environment:
       - EDGE_DB_PATH=/app/data/history.db
-      - BASIC_AUTH_PASS=${BASIC_AUTH_PASS:-edge_sec_demo}
     volumes:
       - edge-sec-data:/app/data
     command: >
@@ -32,10 +31,16 @@ services:
       - edge-sec-ssl:/etc/nginx/ssl
 
     environment:
-      - BASIC_AUTH_PASS=${BASIC_AUTH_PASS:-edge_sec_demo}
+      BASIC_AUTH_PASS_FILE: /run/secrets/basic_auth_pass
+    secrets:
+      - basic_auth_pass
     entrypoint: ["/bin/sh", "/entrypoint.sh"]
     restart: unless-stopped
 
 volumes:
   edge-sec-data:
   edge-sec-ssl:
+
+secrets:
+  basic_auth_pass:
+    environment: BASIC_AUTH_PASS

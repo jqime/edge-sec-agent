@@ -165,6 +165,13 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
     for name in ("ruff", "mypy", "pytest"):
         executable(tools / name, '[ "$FAILING_STEP" != "${0##*/}" ]')
     executable(
+        tools / "pytest",
+        'test -z "${EDGE_INSTALL_ROOT:-}" && test -z "${EDGE_DATA_DIR:-}" || exit 1\n'
+        'test -n "$EDGE_DB_PATH" && test -n "$REPORTS_DIR" || exit 1\n'
+        'test "$EDGE_DB_PATH" != "$DEPLOYED_DB" || exit 1\n'
+        '[ "$FAILING_STEP" != pytest ]',
+    )
+    executable(
         tools / "systemctl",
         'git rev-parse HEAD >> "$EDGE_INSTALL_ROOT/restarts"\n'
         '[ "$FAILING_STEP" != restart ] || [ "$(git rev-parse HEAD)" = "$OLD_SHA" ]',
@@ -179,6 +186,8 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
         "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
         "EDGE_INSTALL_ROOT": str(tmp_path),
         "FAILING_STEP": failure,
+        "DEPLOYED_DB": str(tmp_path / "data/history.db"),
+        "EDGE_DB_PATH": str(tmp_path / "data/history.db"),
         "REAL_BACKUP_SCRIPT": str(_repo_root() / "scripts/backup_state.sh"),
         "OLD_SHA": old_sha,
     }
@@ -221,6 +230,8 @@ def test_update_rejects_concurrent_lock_holder(tmp_path):
     app = tmp_path / "app/current"
     (app / ".git").mkdir(parents=True)
     with (tmp_path / "update.lock").open("w") as lock:
+        lock.write("sentinel")
+        lock.flush()
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = subprocess.run(
             [str(_repo_root() / "scripts/update_safe.sh"), "--dry-run"],
@@ -229,6 +240,8 @@ def test_update_rejects_concurrent_lock_holder(tmp_path):
             text=True,
             check=False,
         )
+    assert (tmp_path / "update.lock").read_text() == "sentinel"
+    assert not (tmp_path / "data").exists()
     assert result.returncode != 0
     assert "Ya hay una actualización en curso" in result.stderr
 
@@ -399,3 +412,30 @@ def test_restore_rejects_unlisted_component(tmp_path):
     assert result.returncode and b"sin checksum" in result.stderr
     assert b"Restore completado" not in result.stdout
     assert not (tmp_path / "reports").exists()
+
+
+def test_bad_checksum_preserves_both_active_components(tmp_path):
+    data = tmp_path / "data"
+    reports = tmp_path / "reports"
+    data.mkdir()
+    reports.mkdir()
+    with sqlite3.connect(data / "history.db") as db:
+        db.execute("CREATE TABLE sample(value)")
+        db.execute("INSERT INTO sample VALUES (7)")
+    (reports / "sample").write_text("snapshot")
+    env = {**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path),
+           "EDGE_DATA_DIR": str(data), "EDGE_REPORTS_DIR": str(reports), "LC_ALL": "C"}
+    saved = subprocess.check_output([_repo_root() / "scripts/backup_state.sh"], env=env, text=True)
+    backup = Path(saved.strip())
+    (backup / "reports.tar.gz").write_bytes(b"damaged after backup")
+    with sqlite3.connect(data / "history.db") as db:
+        db.execute("UPDATE sample SET value=9")
+    (reports / "sample").write_text("current")
+    proc = subprocess.run([_repo_root() / "scripts/restore_state.sh", backup],
+                          env=env, capture_output=True, text=True, check=False)
+    assert proc.returncode != 0 and "Restore completado" not in proc.stdout
+    assert "reports.tar.gz: FAILED" in proc.stdout
+    with sqlite3.connect(data / "history.db") as db:
+        assert db.execute("SELECT value FROM sample").fetchall() == [(9,)]
+    assert (reports / "sample").read_text() == "current"
+    assert not (data / ".edge-restore").exists()

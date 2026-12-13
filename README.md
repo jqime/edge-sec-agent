@@ -51,10 +51,11 @@ cd edge-sec-agent
 sudo ./scripts/bootstrap_debian_arm64.sh --channel stable --dry-run
 ```
 
-The preview checks that the remote channel exists and prints host details. It
-can create the install-root directory, treats some host mismatches as warnings
-and leaves the disk-space check to installation. Review the output and the
-[DietPi setup guide](docs/SETUP.md) before applying.
+Run the preview from the checkout. It checks the platform, memory, available space,
+systemd, firewall prerequisite and requested Git ref before writing to the target.
+For a loopback-only installation on a host with its own network policy, pass
+`--without-firewall` to **both** commands. The core agent requires no application secrets.
+See the [DietPi setup guide](docs/SETUP.md) for the operator inputs.
 
 ```bash
 sudo ./scripts/bootstrap_debian_arm64.sh --channel stable
@@ -64,10 +65,10 @@ curl -fsS --max-time 10 http://127.0.0.1:5000/readyz
 systemctl list-timers --all 'edge-sec-agent-*'
 ```
 
-The bootstrap enables the health and backup timers for boot. To start their
-schedules in the current boot after a fresh install, run
-`sudo systemctl start edge-sec-agent-health.timer edge-sec-agent-backup.timer`.
-The updater is installed with a separate opt-in. See [Operations](docs/OPERATIONS.md).
+The bootstrap starts and enables the health and backup timers. Automatic
+updates have a separate opt-in. Repeat the bootstrap for the same revision.
+Use the updater to move an existing installation to another revision. See
+[Operations](docs/OPERATIONS.md).
 
 ## API surface
 
