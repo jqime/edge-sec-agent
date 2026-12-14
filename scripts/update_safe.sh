@@ -43,15 +43,25 @@ maintenance_data="${EDGE_DATA_DIR:-$INSTALL_ROOT/data}"
 if [[ -z "${EDGE_DATA_DIR:-}" && -z "${EDGE_INSTALL_ROOT:-}" && -n "${EDGE_DB_PATH:-}" ]]; then
   maintenance_data="$(dirname "$EDGE_DB_PATH")"
 fi
-edge_maintenance_lock "$maintenance_data" || exit 75
-
-exec 9>"$LOCK_FILE"
-if ! flock -n 9; then
-  echo "Ya hay una actualización en curso." >&2
-  exit 1
+if (( DRY_RUN )); then
+  # A preview reads Git only. Observe existing locks without creating their files.
+  if [[ -e "$maintenance_data/.edge-maintenance.lock" || -L "$maintenance_data/.edge-maintenance.lock" ]]; then
+    edge_maintenance_lock "$maintenance_data" || exit 75
+  elif [[ -e "$maintenance_data/.edge-restore" || -L "$maintenance_data/.edge-restore" ]]; then
+    echo "Mantenimiento: recuperación pendiente." >&2; exit 75
+  fi
+  if [[ -e "$LOCK_FILE" ]]; then
+    exec 9<"$LOCK_FILE"
+    flock -n 9 || { echo "Ya hay una actualización en curso." >&2; exit 1; }
+  fi
+else
+  edge_maintenance_lock "$maintenance_data" || exit 75
+  exec 9>>"$LOCK_FILE"
+  flock -n 9 || { echo "Ya hay una actualización en curso." >&2; exit 1; }
 fi
 
-if [[ -n "$(git_safe status --porcelain)" ]]; then
+changes=$(git_safe --no-optional-locks status --porcelain)
+if [[ -n "$changes" ]]; then
   echo "Repositorio con cambios locales. Abortando actualización segura." >&2
   exit 1
 fi
@@ -140,7 +150,17 @@ git_safe checkout --detach "$NEW_SHA"
 timeout "$TIMEOUT_SEC" python3 -m compileall "$APP_DIR/src"
 timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/ruff" check "$APP_DIR/src" "$APP_DIR/tests"
 timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/mypy" "$APP_DIR/src" --ignore-missing-imports
-timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/pytest" "$APP_DIR/tests" -q
+# Importing src.database initializes SQLite during pytest collection.
+(
+  cd -- "$APP_DIR"
+  validation=$(mktemp -d)
+  trap 'rm -rf -- "$validation"' EXIT
+  unset EDGE_INSTALL_ROOT EDGE_DATA_DIR EDGE_REPORTS_DIR EDGE_BACKUPS_DIR EDGE_APP_DIR
+  unset EDGE_UPDATE_LOCK_FILE EDGE_SERVICE_NAME EDGE_PARENT_SHARED_FD
+  export EDGE_DB_PATH="$validation/history.db" REPORTS_DIR="$validation/reports"
+  export SECRETS_PATH="$validation/secrets.env" EDGE_SECRETS_PATH="$validation/secrets.env"
+  timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/pytest" "$APP_DIR/tests" -q
+)
 
 restart_attempted=1
 systemctl restart "$SERVICE_NAME"
