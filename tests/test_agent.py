@@ -1,4 +1,6 @@
 import os
+import runpy
+import shutil
 import subprocess
 import tempfile
 from unittest.mock import mock_open, patch
@@ -22,7 +24,7 @@ def _isolate_db():
 
 
 @pytest.fixture(autouse=True)
-def _clean_env():
+def _clean_env(monkeypatch):
     """Limpia variables que agent.py lee al cargar."""
     for k in (
         "SSH_LOG_PATHS",
@@ -33,11 +35,11 @@ def _clean_env():
         "SECRETS_PATH",
         "EDGE_SECRETS_PATH",
     ):
-        os.environ.pop(k, None)
+        monkeypatch.delenv(k, raising=False)
     yield
 
 
-# Importar agent DESPUÉS de los fixtures de entorno
+
 from src import agent
 
 
@@ -255,14 +257,27 @@ class TestFormatReport:
 
 
 class TestSecretsPath:
-    def test_secrets_path_is_systemd_safe(self):
-        from src.agent import SECRETS_PATH
+    @pytest.fixture
+    def isolated_agent(self, tmp_path, monkeypatch):
+        # The updater sets both paths before pytest imports the module. Evaluate
+        # defaults after environment cleanup, away from any real secrets file.
+        source = tmp_path / "src" / "agent.py"
+        source.parent.mkdir()
+        shutil.copyfile(agent.__file__, source)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        return source
 
-        assert "/root/" not in SECRETS_PATH
-        assert SECRETS_PATH.endswith("secrets.env")
+    def test_secrets_path_is_systemd_safe(self, isolated_agent):
+        path = runpy.run_path(str(isolated_agent))["SECRETS_PATH"]
+        assert "/root/" not in path
+        assert path.endswith("secrets.env")
 
-    def test_secrets_path_default_derives_from_project_root(self):
-        import os as _os
+    def test_secrets_path_default_derives_from_project_root(self, isolated_agent, tmp_path):
+        path = runpy.run_path(str(isolated_agent))["SECRETS_PATH"]
+        assert path == str(tmp_path / "secrets.env")
 
-        root = _os.path.dirname(_os.path.dirname(_os.path.abspath(agent.__file__)))
-        assert agent.SECRETS_PATH == _os.path.join(root, "secrets.env")
+    def test_updater_can_isolate_secrets(self, isolated_agent, monkeypatch, tmp_path):
+        target = str(tmp_path / "validation" / "secrets.env")
+        monkeypatch.setenv("SECRETS_PATH", target)
+        monkeypatch.setenv("EDGE_SECRETS_PATH", target)
+        assert runpy.run_path(str(isolated_agent))["SECRETS_PATH"] == target
