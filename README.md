@@ -19,23 +19,26 @@ DietPi on Debian ARM64. The core report runs without a language model.
 | Maintenance | systemd units provide a two-minute watchdog, hourly backup and opt-in updates from `stable`. Backups cover the agent's database and reports when present. |
 | Optional integrations | Fail2Ban supplies ban counts. Cowrie supplies honeypot events and can send Telegram alerts. Ollama powers the separate Cowrie RAG CLI. Configure these services separately. |
 
-## Reference deployment
+## Deployment verification
 
-On **9 December 2026**, a read-only check on the Orange Pi found the deployed
-checkout at [`2a0c6bd`](https://github.com/jqime/edge-sec-agent/commit/2a0c6bdc54a32b720ae6cd7c7c58b5320e37df4e),
-then the tip of `stable`. The table records the evidence for that revision.
+On **14 December 2026**, the reference Orange Pi Zero 3 was upgraded from
+`2a0c6bd` to [`3b49d31`](https://github.com/jqime/edge-sec-agent/commit/3b49d31f6f4f2747bdaa8fda38c4880b81a867cc)
+on the `stable` channel. The following results describe that maintenance window.
 
-| Area | Observed result |
+| Check | Observed result |
 |---|---|
-| Service | `/livez`, `/readyz`, global health and metrics returned HTTP 200. Global health reported `HEALTHY`. The backup and health timers were active. The automatic update timer was disabled. |
-| Recovery | The latest backup passed SHA-256 verification, SQLite integrity checking and a gzip check of the reports archive. Both `root` and `edgesec` acquired a shared lock on the same filesystem device and inode. |
-| Optional services | Cowrie's summary and Ollama's tags endpoint responded. The RAG index existed. Telegram delivery and a complete RAG query were outside this check. |
-| Software tests | All 87 tests, including integration, passed locally on the deployed revision. The corresponding `main` tree passed [CI on x86_64 and ARM64](https://github.com/jqime/edge-sec-agent/actions/runs/48305085113). |
+| Before deployment | All 94 tests passed as `edgesec` in a clean clone on the board with temporary data. [GitHub Actions](https://github.com/jqime/edge-sec-agent/actions/runs/49261910518) passed on x86_64 and ARM64. |
+| Backup and data | The offline backup passed SHA-256 and SQLite integrity checks. After startup, the saved metrics were present and the reports matched the archive. |
+| Service | Liveness, SQLite readiness, global health, Prometheus metrics and the Cowrie summary returned HTTP 200. The HTTPS proxy returned 401 to an anonymous request. |
+| Maintenance | The health and backup timers resumed. Automatic updates were disabled. Both `root` and `edgesec` acquired a shared lock on the same device and inode. |
 
-Availability over 24 continuous hours and recovery after power loss remain
-unverified. The read-only hardware check did not exercise a production restore.
-The [recovery runbook](docs/RECOVERY_RUNBOOK.md) describes the maintenance window
-and the state to preserve after an interrupted restore.
+A separate Debian 13 ARM64 lab under QEMU exercised installation from scratch,
+a second installation, rollback after a failed health check and recovery after
+an interrupted restore using synthetic data. See the [recovery runbook](docs/RECOVERY_RUNBOOK.md)
+for the maintenance window and manual recovery steps.
+
+Continuous availability over 24 hours, recovery after power loss and a restore
+on the production board remain unverified.
 
 ## Quick start
 
