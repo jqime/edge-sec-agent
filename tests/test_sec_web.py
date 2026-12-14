@@ -1,6 +1,7 @@
 import os
 import subprocess
 import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -339,7 +340,7 @@ def test_chat_integration_runs_real_agent(client, tmp_path, monkeypatch):
 
 def test_bootstrap_no_ls_route():
     """Comprueba que el script bootstrap no usa 'git ls-route' (comando inexistente)."""
-    with open("scripts/bootstrap_debian_arm64.sh", "r") as f:
+    with (Path(__file__).resolve().parents[1] / "scripts/bootstrap_debian_arm64.sh").open() as f:
         content = f.read()
     assert "git ls-route" not in content, (
         "bootstrap_debian_arm64.sh usa 'git ls-route', comando que no existe"

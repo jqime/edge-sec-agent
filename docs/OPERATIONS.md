@@ -39,7 +39,7 @@ sudo ./scripts/bootstrap_debian_arm64.sh \
   --channel stable
 ```
 
-El bootstrap valida arquitectura/memoria/espacio, crea `edgesec`, instala dependencias mínimas, prepara rutas persistentes, instala units de systemd y **no borra** datos existentes.
+El bootstrap valida la plataforma y el canal, crea `edgesec` y configura el servicio y sus temporizadores. En un checkout existente exige el mismo SHA y un árbol limpio. Para cambiar de versión usa el actualizador. Si encuentra una unidad local con contenido distinto, se detiene para que el operador revise las diferencias.
 
 En instalaciones anteriores con el checkout directamente en
 `/opt/edge-sec-agent`, el bootstrap crea enlaces de compatibilidad hacia
@@ -53,7 +53,7 @@ Units del repositorio (`systemd/`) y estado esperado en el host:
 | Unit | Instalado | Estado |
 |---|---|---|
 | `edge-sec-agent.service` | Sí | enabled/active (API Gunicorn, `User=edgesec`) |
-| `edge-firewall.service` | Sí | enabled/active (oneshot, firewall idempotente) |
+| `edge-firewall.service` | Salvo `--without-firewall` | enabled/active cuando se solicita |
 | `edge-sec-agent-health.timer` + `.service` | Sí | timer habilitado al instalar, oneshot cada 2 min |
 | `edge-sec-agent-backup.timer` + `.service` | Sí | timer habilitado al instalar, oneshot horario |
 | `edge-sec-agent-update.timer` + `.service` | Sí | timer opt-in, deshabilitado por defecto |
@@ -63,7 +63,7 @@ Los `ExecStart` y `WorkingDirectory` usan el layout canónico
 `/opt/edge-sec-agent/app/venv`. El bootstrap instala las units desde el
 checkout versionado para evitar rutas antiguas o dependencias de `/root`.
 
-El bootstrap habilita los timers de salud y backup para el arranque. Para iniciar ambos en el arranque actual tras la primera instalación, usa `sudo systemctl start edge-sec-agent-health.timer edge-sec-agent-backup.timer`. Los servicios oneshot pueden quedar inactivos entre ejecuciones correctas.
+El bootstrap habilita e inicia los timers de salud y backup. Comprueba también su estado actual con `systemctl is-active`. Los servicios oneshot pueden quedar inactivos entre ejecuciones correctas.
 
 Verificar timers:
 
@@ -104,6 +104,8 @@ El flujo de `scripts/update_safe.sh` incluye:
 5. valida el commit candidato con `compileall`, Ruff, Mypy y pytest
 6. reinicia solo `edge-sec-agent` y verifica la salud de la API
 7. confirma el canal y registra el commit si la comprobación pasa. Si falla la validación, el reinicio o la salud, restaura el checkout anterior y reinicia esa versión si ya se había intentado reiniciar el servicio
+
+El control de aceptación predeterminado consulta `/v1/global/health`. En una instalación sin Ollama, el operador puede elegir `EDGE_HEALTH_URL=http://127.0.0.1:5000/readyz` en la configuración de la unidad o en la invocación manual. Tras un fallo comprueba el SHA instalado, la rama, el resultado del reinicio y la respuesta real de la sonda. Una reversión del checkout no revierte datos ni dependencias.
 
 Protección adicional: `main/master` se bloquean salvo `EDGE_ALLOW_MAIN_UPDATE=1` explícito.
 

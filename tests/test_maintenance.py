@@ -1,4 +1,5 @@
 import fcntl
+import json
 import multiprocessing
 import os
 import sqlite3
@@ -105,6 +106,19 @@ def test_restore_excludes_clients_across_activation(tmp_path, monkeypatch, inter
             assert run("scripts/backup_state.sh").returncode == 75
             with pytest.raises(MaintenanceError, match="pendiente"), shared():
                 pytest.fail("interrupted restore admitted reader")
+            # Rehearse the offline manual rollback described in RECOVERY_RUNBOOK.
+            journal = json.loads((state / "recovery.json").read_text())
+            work = Path(journal["report_work"])
+            reports.rename(work / "interrupted")
+            (work / "previous").rename(reports)
+            with sqlite3.connect(state / "previous.db") as previous, sqlite3.connect(data / "history.db") as active:
+                assert previous.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+                previous.backup(active)
+            state.rename(tmp_path / "recovery-evidence")
+            with shared(), sqlite3.connect(data / "history.db") as db:
+                assert db.execute("SELECT value FROM marker").fetchall() == [(1,), (99,)]
+                assert (reports / "report").read_text() == "old"
+            assert run("scripts/backup_state.sh").returncode == 0
         else:
             assert worker.exitcode == 0
             with shared(), sqlite3.connect(data / "history.db") as db:

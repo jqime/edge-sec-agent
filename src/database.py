@@ -7,6 +7,7 @@ Usado por agent.py (CLI) y sec_web.py (API).
 import logging
 import os
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -22,9 +23,26 @@ DB_PATH = os.environ.get(
 
 def _get_conn() -> sqlite3.Connection:
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    # SQLite can reject a concurrent journal-mode upgrade immediately, even
+    # with a busy handler. Give just this transition a bounded retry window.
+    conn = sqlite3.connect(DB_PATH, timeout=0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode=WAL").fetchone()
+                break
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc, "sqlite_errorcode", None)
+                busy = str(exc) == "database is locked" if code is None else (code & 0xFF) == sqlite3.SQLITE_BUSY
+                if not busy or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+        conn.execute("PRAGMA busy_timeout=10000")
+    except sqlite3.Error:
+        conn.close()
+        raise
     return conn
 
 
