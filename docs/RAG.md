@@ -1,81 +1,80 @@
-# RAG ligero sobre los logs del Honeypot (Fase 2)
+# Consultas experimentales sobre eventos de Cowrie
 
-Consulta en lenguaje natural de los eventos de Cowrie usando generación aumentada por recuperación (RAG), **sin PyTorch** y **sin tocar la API de producción**.
+El [CLI de análisis](../scripts/rag_query.py) combina eventos de [Cowrie](HONEYPOT.md)
+y generación de texto con Ollama. La recuperación vectorial es opcional.
+La API del agente genera informes por CLI y carece de conexión con este índice.
 
-## Requisitos de la instalación de referencia
+## Modos de consulta
 
-En el ensayo de octubre de 2026, la Orange Pi Zero 3 tenía **3.9 GB de RAM y 0 swap** (ARM64). El plan inicial (ChromaDB + `sentence-transformers`) arrastra **PyTorch** (cientos de MB a disco y RAM alta en ARM64) y añade `onnxruntime`. Sumado a Ollama generando, con 0 swap, un OOM puede tumbar `edge-sec-agent` u Ollama.
-
-Alternativa adoptada, mucho más ligera:
-
-| Pieza | Elección | Motivo |
+| Comando | Datos que usa | Efectos |
 |---|---|---|
-| Embeddings | **Ollama** `nomic-embed-text` (274 MB, 768 dims) | Reutiliza Ollama ya instalado; sin torch |
-| Base vectorial | **SQLite + `sqlite-vec`** | SQLite ya está en el sistema; extensión diminuta |
-| LLM | **`qwen2.5:1.5b`** (986 MB) | `tinyllama:1.1b` no era fiable para QA factual |
+| `ask` con `RAG_TOP_K=0` (predeterminado) | Resumen calculado a partir del log actual | Pide una respuesta al modelo de chat. Omite la búsqueda vectorial. |
+| `ingest` | Último MiB del log, hasta 100 eventos recientes | Solicita embeddings a Ollama y reemplaza el índice en una transacción SQLite. |
+| `stats` | Tabla de eventos del índice | Abre la base y puede crearla. Puede indicar cero ante un error de consulta. |
+| `ask` con `RAG_TOP_K` de 1 a 5 | Resumen actual y fragmentos del último índice | Calcula el vector de la pregunta, recupera vecinos con sqlite-vec y consulta el modelo. |
 
-Consumo medido: pico ~3.0–3.4 GB usados, ~0.5–0.9 GB disponibles; **sin OOM**.
+La ventana del log puede avanzar desde la última indexación. Repite `ingest`
+para incluir sucesos recientes o actualizar un índice antiguo. Se omite el
+campo de contraseña al construir los textos, pero los comandos y otros campos
+pueden contener datos sensibles. Protege la base, los mensajes y las respuestas.
+Verifica el destino de Ollama antes de enviar datos y contrasta las conclusiones
+del modelo con los eventos originales.
 
-## Aislamiento
+## Entorno separado
 
-- Venv dedicado: `/opt/edge-sec-agent-rag/venv` (`requests`, `sqlite-vec`, `ollama`).
-- **No toca** el venv de producción (`/opt/edge-sec-agent/app/venv`) ni `src/`.
-- Script: `scripts/rag_query.py` (solo lectura del log; no escribe en producción).
-- Base de datos: `/opt/edge-sec-agent-rag/cowrie_vec.db`.
+Se necesitan Python con carga de extensiones SQLite, el paquete `sqlite-vec`,
+el cliente `ollama` y un servidor Ollama con los modelos elegidos. El script
+importa ambos paquetes incluso si se omite la búsqueda. El entorno del agente
+y su copia de `history.db` son independientes de este componente.
 
-## Puesta en marcha
+Desde la raíz del repositorio, con una cuenta sin privilegios, una ruta de
+trabajo privada, acceso de lectura al log de prueba y Ollama configurado,
+prepara un entorno aislado. La descarga de modelos requiere red y disco.
 
 ```bash
-python3 -m venv /opt/edge-sec-agent-rag/venv
-/opt/edge-sec-agent-rag/venv/bin/pip install requests sqlite-vec ollama
+work=$(mktemp -d)
+python3 -m venv "$work/venv"
+"$work/venv/bin/python" -m pip install sqlite-vec ollama
+export RAG_DB="$work/cowrie_vec.db"
 ollama pull nomic-embed-text
 ollama pull qwen2.5:1.5b
 ```
 
-## Uso
+En la misma shell, selecciona un log sintético y compara los dos modos.
 
 ```bash
-# Indexar (re)genera la BD vectorial desde cowrie.json
-/opt/edge-sec-agent-rag/venv/bin/python scripts/rag_query.py ingest
-
-# Ver nº de eventos indexados
-/opt/edge-sec-agent-rag/venv/bin/python scripts/rag_query.py stats
-
-# Preguntar en lenguaje natural
-/opt/edge-sec-agent-rag/venv/bin/python scripts/rag_query.py ask "¿De qué IP vienen los logins y qué comandos se ejecutaron?"
+read -r -p 'Ruta al log sintético de Cowrie: ' COWRIE_LOG
+export COWRIE_LOG
+(
+  set -e
+  test -s "$COWRIE_LOG"
+  py="$work/venv/bin/python"
+  RAG_TOP_K=0 "$py" scripts/rag_query.py ask "¿Qué eventos aparecen?"
+  "$py" scripts/rag_query.py ingest
+  "$py" scripts/rag_query.py stats
+  RAG_TOP_K=2 "$py" scripts/rag_query.py ask "¿Qué eventos aparecen?"
+)
 ```
 
-Variables de entorno:
+Sin los ajustes del ejemplo, `COWRIE_LOG` apunta al log del sensor y `RAG_DB`
+a `/opt/edge-sec-agent-rag/cowrie_vec.db`. El esquema espera vectores de 768
+dimensiones. Los valores efectivos son `OLLAMA_EMBED=nomic-embed-text`,
+`RAG_LLM_MODEL=qwen2.5:1.5b` y `RAG_MAX_TOKENS=220`. Reducir el límite puede
+truncar la respuesta. Aumentar el contexto añade trabajo a la CPU.
 
-| Variable | Default | Descripción |
-|---|---|---|
-| `COWRIE_LOG` | `/opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json` | Log de eventos |
-| `RAG_DB` | `/opt/edge-sec-agent-rag/cowrie_vec.db` | Base SQLite |
-| `OLLAMA_EMBED` | `nomic-embed-text` | Modelo de embeddings |
-| `RAG_LLM_MODEL` | `qwen2.5:1.5b` | Modelo de chat |
-| `RAG_TOP_K` | `0` | Fragmentos semánticos (0 = solo digest; máximo 5) |
-| `RAG_MAX_TOKENS` | `220` | Tope de tokens generados |
+## Evidencia y límites de memoria
 
-## Cómo funciona
+- **17 de octubre de 2026, Orange Pi Zero 3.** El registro describe 3,9 GB de
+  RAM sin swap, un pico de uso de 3,0 a 3,4 GB y 73 eventos indexados en unos
+  dos minutos. Una pregunta sobre cuatro accesos y cuatro comandos de tres
+  orígenes tardó unos tres minutos. La consulta usó `RAG_TOP_K=0`. El ensayo
+  documenta generación a partir del resumen. No mide la calidad de la búsqueda
+  semántica. Falta el SHA exacto de aquella prueba.
+- **14 de diciembre de 2026, Linux x86_64, `a4dcb3e`.** Una prueba aislada
+  con sqlite-vec 0.1.9 y vectores sintéticos de 768 dimensiones indexó los
+  últimos 100 de 110 eventos y recuperó el evento esperado con `k=1`. Se
+  sustituyó la función de embeddings. Quedan fuera la inferencia real con
+  Ollama, la precisión del modelo y el consumo actual en ARM64.
 
-1. `ingest` lee como máximo el último MiB de `cowrie.json` y conserva hasta 100 eventos recientes. Calcula sus embeddings sin incluir el campo de contraseña y reemplaza el índice en una sola transacción. Los índices anteriores requieren volver a ejecutar `ingest` para usar la búsqueda semántica.
-2. `ask`: además de la búsqueda semántica opcional, construye un **digest determinista** con conteos de la misma ventana y hasta diez ejemplos recientes por tipo de evento (acceso exitoso o comando). El LLM responde basándose en ese digest y los fragmentos recuperados.
-3. La respuesta se genera con `qwen2.5:1.5b` vía Ollama.
-
-## Evidencia (2026-10-17)
-
-- `ingest`: **73 eventos** indexados; `cowrie_vec.db` = 3.1 MB; ~2 min (una llamada de embedding por evento, ~1.5 s c/u).
-- El digest de la prueba controlada contó cuatro accesos y cuatro comandos de tres orígenes locales o de la tailnet.
-- `ask` (config por defecto, `RAG_TOP_K=0`, `RAG_MAX_TOKENS=220`): respuesta correcta con las **3 IPs** y los comandos reales; ~3 min.
-
-## Límites observados
-
-- **Rendimiento**: CPU pura a ~1.3 tok/s. Una respuesta tarda ~1.5–3 min. Es una herramienta de consulta diferida, **no** interactiva en tiempo real.
-- **`tinyllama:1.1b` no sirve** para QA factual (dijo "3 logins" cuando eran 4). Se cambió a `qwen2.5:1.5b`.
-- **Truncado**: con `RAG_MAX_TOKENS` bajo (p. ej. 120) la respuesta puede cortarse a media línea.
-- **Prompt grande = lento**: la *prompt eval* en CPU domina; por eso el default usa `RAG_TOP_K=0` (solo digest). Subir el top-k añade fragmentos y dispara el tiempo.
-
-## Alcance del componente
-
-- La evidencia de octubre corresponde al CLI aislado. La verificación de servicios posterior figura en el [README](../README.md#reference-deployment).
-- Fase 3 (integración en `src/sec_web.py`, `/v1/chat/completions`): **pendiente de autorización del owner**. Requiere backup previo de `src/sec_web.py` y no se ha iniciado.
+Mantener el análisis fuera del proceso web permite decidir cuándo ejecutarlo.
+Si comparte equipo con el agente, ambos siguen compitiendo por RAM, CPU y disco.

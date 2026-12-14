@@ -1,133 +1,92 @@
-# Cowrie SSH Honeypot
+# Cowrie como sensor SSH opcional
 
-Honeypot SSH aislado que captura intentos de acceso, credenciales y comandos de atacantes, y notifica por Telegram. El [RAG local](RAG.md) permite consultar los eventos bajo demanda.
+Cowrie registra sesiones en un servicio señuelo separado del SSH de administración.
+El agente puede resumir el log, enviar avisos a Telegram o analizar eventos con
+el [CLI experimental](RAG.md). Cada consumidor tiene configuración propia.
+El instalador básico deja el aprovisionamiento de Cowrie a cargo del operador.
 
-## Instalación de referencia
+## Separación de servicios
 
-- Servicio: `cowrie.service` (systemd) — `active`, `enabled`.
-- Escucha: `0.0.0.0:2223` (puerto dedicado; **no** toca `2222` Dropbear ni `5000` API). Acceso entrante restringido por firewall a la interfaz `tailscale0` (ver *Aislamiento*).
-- Usuario: `cowrie` (uid 993, cuenta bloqueada, sin privilegios).
-- Directorio: `/opt/cowrie/cowrie-git` (checkout) + `/opt/cowrie/venv` (entorno Python).
-- Versión Cowrie: `0.1.dev1+gc7773f497` · Twisted 26.4.0 · Python 3.13.5.
-- Alertas: `cowrie-alert.timer` → `cowrie-alert.service` (cada 60 s) ejecuta `scripts/cowrie_alert.sh`.
-- Endurecimiento systemd: `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, `ProtectHome=true`, `ProtectKernelTunables`, `ProtectControlGroups`, `RestrictRealtime`, `ReadWritePaths=/opt/cowrie/cowrie-git/var`.
+La [unidad del sensor](../systemd/cowrie.service) usa la cuenta `cowrie` y
+limita las escrituras a su directorio `var` mediante `ProtectSystem=strict`
+y `ReadWritePaths`. La instalación de referencia usa `edgesec`
+para Gunicorn y el notificador. Conserva directorios y credenciales independientes.
+El servicio de administración usa 2222 y el señuelo 2223. Comprueba los puertos
+y las [reglas efectivas en ambas familias IP](OPERATIONS.md#firewall-ipv4--ipv6).
+Una escucha en todas las interfaces requiere revisar la política de ingreso.
 
-## Aislamiento (principio de mínimo privilegio)
+En la instalación documentada en octubre de 2026 se usó el directorio
+`/opt/cowrie/cowrie-git` con el entorno `/opt/cowrie/venv`. Los ajustes locales
+de `etc/cowrie.cfg` habilitaban SSH y la salida JSON, con Telnet deshabilitado.
+Para aquella versión el fichero `etc/userdb.txt` requería ASCII. Mantén las
+credenciales del señuelo separadas de las cuentas del host.
 
-```
-Atacante ──▶ :2223 ──▶ cowrie.service (User=cowrie, sin root)
-                         │
-                         └─▶ /opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json
-                                      │
-                          scripts/cowrie_alert.sh (User=edgesec)
-                                      │
-                                      └─▶ Telegram (TELEGRAM_BOT_TOKEN / CHAT_ID)
+## Datos y privacidad
 
-Producción (intacta): Dropbear :2222 (tailscale0) · Gunicorn :5000 (loopback) · Nginx :8443
-```
+La ruta predeterminada es `/opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json`,
+con un objeto por línea. Configura `COWRIE_LOG` en cada consumidor y concede
+solo la lectura necesaria. Los eventos pueden contener credenciales, IP y
+comandos introducidos por terceros. Evita publicar el log o los mensajes.
 
-Cowrie **no** comparte usuario, directorio ni puerto con el agente principal. El puerto `2223` está restringido por firewall (unit `edge-firewall`, `scripts/apply_firewall.sh`): solo se acepta tráfico entrante por la interfaz `tailscale0`; en cualquier otra interfaz (loopback, LAN, WAN) se descarta. Reglas espejo IPv4 + IPv6:
-
-```
--A INPUT -i tailscale0 -p tcp --dport 2223 -j ACCEPT
--A INPUT -p tcp --dport 2223 -j DROP
-```
-
-Así, aunque el listener siga siendo `0.0.0.0:2223`, el honeypot solo es alcanzable desde la tailnet. Si la Pi se conecta a una red wifi pública, el puerto no queda visible para el resto de esa red.
-
-## Configuración
-
-Fichero: `/opt/cowrie/cowrie-git/etc/cowrie.cfg` (override de operador, generado con `cowrie init`).
-
-| Ajuste | Valor | Nota |
-|---|---|---|
-| `[ssh] listen_endpoints` | `tcp:2223:interface=0.0.0.0` | Cambiado desde el default 2222 |
-| `[ssh] enabled` | `true` | |
-| `[telnet] enabled` | `false` | Sin conflicto de puerto |
-| `[output_jsonlog] enabled` | `true` | Log JSON |
-| `[output_jsonlog] logfile` | `${honeypot:log_path}/cowrie.json` | → `var/log/cowrie/cowrie.json` |
-| `hostname` | `svr04` | Señuelo |
-
-### Credenciales falsas (`etc/userdb.txt`)
-
-```
-root:x:123456
-root:x:password
-root:x:toor
-admin:x:admin
-admin:x:123456
-user:x:user
-```
-
-Formato Cowrie `usuario:x:password` (el campo `x` se ignora). Estas credenciales **no** existen en el sistema real; solo permiten que Cowrie conceda una shell falsa y registre `cowrie.command.input`.
-
-> **Importante:** `userdb.txt` se lee con encoding **ASCII** (`cowrie/core/auth.py`). Cualquier carácter no-ASCII (p. ej. un guion largo `—`) provoca un `UnicodeDecodeError` y rompe toda la autenticación. Mantener el fichero en ASCII puro.
-
-## Logs
-
-- Ruta: `/opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json` (una línea JSON por evento).
-- Eventos relevantes: `cowrie.session.connect`, `cowrie.login.failed`, `cowrie.login.success`, `cowrie.command.input`.
-
-Leer los últimos eventos:
-
-```bash
-tail -n 5 /opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json | python3 -m json.tool --json-lines
-```
-
-Resumen por tipo de evento:
+`GET /api/honeypot/summary` devuelve recuentos e IP de origen. Comprueba
+`available` incluso con HTTP 200. Para una demostración usa datos sintéticos.
+Este ejemplo local imprime solo el número de eventos de cada tipo conocido.
 
 ```bash
 python3 - <<'PY'
-import json, collections
-c = collections.Counter()
-for line in open('/opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json'):
-    line = line.strip()
-    if line:
+import os
+import json
+from collections import Counter
+
+path = os.getenv("COWRIE_LOG", "/opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json")
+kinds = {"cowrie.session.connect", "cowrie.login.failed",
+         "cowrie.login.success", "cowrie.command.input"}
+counts = Counter()
+with open(path, encoding="utf-8", errors="replace") as log:
+    for line in log:
         try:
-            c[json.loads(line).get('eventid')] += 1
+            event = json.loads(line)
         except ValueError:
-            pass
-print(dict(c))
+            continue
+        if isinstance(event, dict) and str(event.get("eventid")) in kinds:
+            counts[event["eventid"]] += 1
+print(dict(counts))
 PY
 ```
 
-## Alertas (`scripts/cowrie_alert.sh`)
+## Notificaciones a Telegram
 
-- Ejecuta como `edgesec`; lee secretos de `SECRETS_PATH` o `<repo>/secrets.env` (fuera de Git, modo 600).
-- Guarda el offset de lectura en `data/cowrie_alert.state` (solo procesa eventos nuevos; reinicia a 0 si el log rota).
-- Anti-spam: `data/cowrie_alert.seen` suprime repetidos por IP dentro de `COWRIE_ALERT_SUPPRESS` segundos (por defecto 300).
-- Lock con `flock` para evitar ejecuciones concurrentes.
-- Variables: `COWRIE_LOG`, `COWRIE_ALERT_STATE_DIR`, `COWRIE_ALERT_SUPPRESS`, `SECRETS_PATH`, `COWRIE_ALERT_DEBUG=1` (imprime la respuesta de Telegram).
+El [temporizador](../systemd/cowrie-alert.timer) dispara el
+[servicio](../systemd/cowrie-alert.service) a los 90 segundos del arranque
+y después cada minuto. El [script](../scripts/cowrie_alert.sh) usa `flock`
+para evitar dos ejecuciones simultáneas. Configura explícitamente su entorno
+mediante un ajuste local de la unidad. La unidad incluida no carga el fichero
+de entorno de Gunicorn.
 
-Comprueba el script que ejecuta la unidad instalada con `systemctl show cowrie-alert.service -p ExecStart -p User`. En el layout canónico configura `SECRETS_PATH` y `COWRIE_ALERT_STATE_DIR` para usar los destinos persistentes de esa instalación. Una ejecución manual puede enviar notificaciones reales.
-
-## Verificación registrada en octubre de 2026
-
-| Comprobación | Evidencia |
+| Ajuste | Comportamiento |
 |---|---|
-| Servicio activo | `systemctl is-active cowrie` → `active` |
-| Escucha en 2223 | `ss -tlnp` → `0.0.0.0:2223` (twistd) |
-| Acceso a 2223 | `iptables -S INPUT \| grep 2223` → `ACCEPT` en `tailscale0` + `DROP`; conexión desde loopback y desde la LAN → timeout (bloqueado) |
-| Captura de intento | `cowrie.login.failed` en `cowrie.json` |
-| Captura de comando | `cowrie.login.success` + `cowrie.command.input` |
-| Anti-spam | 15 eventos → 1 alerta; eventos nuevos mismos IP → suprimidos |
-| Telegram | Telegram devolvió `ok: true` a la solicitud de prueba |
-| Timer automático | `cowrie-alert.timer` active/enabled; oneshot `status=0/SUCCESS`; próxima ejecución programada |
-| Tras endurecimiento | login falso + `cowrie.command.input` siguen capturándose; `systemd-analyze verify` exit 0 |
-| Exposición systemd | `systemd-analyze security cowrie.service` → 7.9 EXPOSED (honeypot emula sistema completo) |
+| `SECRETS_PATH` | Por defecto `secrets.env` en el checkout. Apunta a un fichero privado externo de confianza. El script lo interpreta como código de shell. |
+| `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` | Sin ambos valores el script termina con código 78 antes de consumir eventos. |
+| `COWRIE_ALERT_STATE_DIR` | Por defecto `data/` dentro del checkout. Usa un directorio persistente donde `edgesec` pueda guardar posición de lectura, orígenes y bloqueo. |
+| `COWRIE_ALERT_SUPPRESS` | Suprime avisos repetidos de una misma IP durante 300 segundos por defecto. |
 
-## Evidencia de captura en entorno controlado
+Se reinicia la lectura si el archivo es más corto que el desplazamiento guardado.
+La rotación a un archivo mayor puede pasar inadvertida. La posición se actualiza
+antes del envío. Una tarea exitosa no garantiza la entrega del aviso.
+Verifica la recepción con un evento de prueba autorizado.
 
-El 17 de octubre de 2026 se registraron eventos de conexión, autenticación,
-ejecución de comandos en la sesión simulada y cierre. Los tres orígenes eran
-locales o de la tailnet. La prueba documentó el funcionamiento del sensor
-dentro de ese entorno. El resumen agregado se consulta mediante
-`GET /api/honeypot/summary`. Los registros completos pueden contener datos
-sensibles y deben permanecer en el equipo.
+Los avisos pueden enviar IP, usuario, identificador de sesión o comando a un
+servicio externo. Revisa la privacidad de los argumentos de los procesos y
+mantén desactivado `COWRIE_ALERT_DEBUG` para evitar registrar respuestas.
 
-## Limitaciones y próximos pasos
+## Evidencia histórica
 
-- El resumen HTTP agrega eventos e IP de origen. El envío del temporizador y la recepción de un mensaje en Telegram se comprueban por separado.
-- **Exposición systemd 7.9**: podría bajarse con `RestrictAddressFamilies`, `SystemCallFilter` o `MemoryDenyWriteExecute`, con riesgo de romper Cowrie; pendiente de validación por etapas.
-- **Acceso al puerto**: `2223` está restringido a `tailscale0` por `edge-firewall` (aplicado y validado). Solo peers de la tailnet pueden alcanzar el honeypot.
-- **Bloat/espacio**: el checkout + venv ocupan espacio en `/opt`; sin swap activo (decisión del owner).
+El 17 de octubre de 2026 se registraron conexiones, autenticaciones y comandos
+desde tres orígenes controlados. La documentación de octubre también recoge
+una escucha en 2223, pruebas de filtrado desde LAN y loopback, un aviso para
+15 eventos y una respuesta `ok: true` de Telegram. El análisis de systemd anotó
+una exposición de 7,9 para la unidad de Cowrie en aquel equipo.
+
+Estos resultados pertenecen a aquella configuración. La respuesta posterior
+del [resumen de la API](ARCHITECTURE.md#evidencia-y-límites) no acredita el
+estado actual del sensor, el aislamiento de red ni la entrega de mensajes.
