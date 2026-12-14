@@ -1,10 +1,14 @@
 Edge Security Agent · instalación nativa de referencia (DietPi ARM64)
 
-Cliente HTTPS
+Cliente HTTPS (proxy opcional)
     -> Nginx :8443 (TLS, Basic Auth, límite de peticiones)
         -> Gunicorn 127.0.0.1:5000 (systemd, usuario edgesec)
             -> Flask: sondas, métricas, panel e informes
-                -> sec-agent --security: SQLite y directorio de informes
+                -> Lectura en vivo de logs, sockets y sensores del host
+                -> Solicitud de informe -> sec-agent CLI
+                    -> --security: medición en SQLite y texto
+                    -> --security --json: medición en SQLite y salida estándar
+                    -> --html: lectura del historial e informe HTML
 
 Administración en la tailnet -> Dropbear :2222
 Sensor opcional en la tailnet -> Cowrie :2223 -> log local
@@ -13,9 +17,10 @@ Sensor opcional en la tailnet -> Cowrie :2223 -> log local
     -> CLI RAG bajo demanda, con índice propio y Ollama en loopback :11434
 
 Watchdog   -> /livez
-Backup     -> copia SQLite, archivo de informes y SHA256SUMS
+Backup     -> copia SQLite e informes si existen, manifiesto y SHA256SUMS
 Restore    -> bloqueo exclusivo, preparación y activación en mantenimiento
-Update     -> backup, validación de stable, reinicio y comprobación de salud
+Update     -> bajo demanda o con temporizador optativo
+           -> backup, validación de stable, reinicio y comprobación de salud
 
 La exposición efectiva depende de las interfaces, del orden de las reglas del
 host y de la red. Nginx aporta la autenticación para el acceso HTTP remoto.

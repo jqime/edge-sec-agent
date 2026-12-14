@@ -1,93 +1,169 @@
-# Operación de Edge Sec Agent (ARM64)
+# Operación del agente en Debian y DietPi ARM64
 
-## Objetivo
+La [instalación nativa](SETUP.md) usa las unidades de [systemd/](../systemd/).
+Las rutas y frecuencias siguientes describen sus valores de referencia.
+Comprueba las unidades instaladas, los ajustes locales y el último resultado
+antes de sacar conclusiones sobre un equipo concreto.
 
-Rutas y procedimientos de la instalación nativa en DietPi. Para instalar por primera vez, consulta la [guía de instalación](SETUP.md).
+## Directorios y permisos
 
-## Jerarquía de rutas
+| Bajo `/opt/edge-sec-agent/` | Uso |
+|---|---|
+| `app/current` y `app/venv` | Checkout y entorno Python. El actualizador ejecuta código de ambos como root. Restringe su escritura a administradores de confianza. |
+| `config/edge-sec-agent.env` | Configuración de las unidades principales. Al crearse pertenece a `root:edgesec` con modo 0640. |
+| `secrets.env` | Fichero opcional separado. Limita la lectura a la cuenta que lo necesita y mantenlo fuera de Git. |
+| `data/` | `history.db`, bloqueo de mantenimiento, posible marcador de recuperación y metadatos de actualización. |
+| `reports/`, `backups/`, `logs/` | Directorios persistentes. El instalador comprueba que `edgesec` pueda escribir en ellos y en `data/`. |
 
-| Recurso | Ruta | Notas |
-|---|---|---|
-| Código | `/opt/edge-sec-agent/app/current` | Fuente de verdad del despliegue |
-| Configuración | `/opt/edge-sec-agent/config/` | `edge-sec-agent.env`, `640 root:edgesec`, sin secretos |
-| Secretos | `/opt/edge-sec-agent/secrets.env` | `600 edgesec:edgesec`, fuera de Git |
-| Datos | `/opt/edge-sec-agent/data/` | SQLite (`history.db`), `ReadWritePaths` del unit |
-| Reportes | `/opt/edge-sec-agent/reports/` | `ReadWritePaths` del unit |
-| Backups | `/opt/edge-sec-agent/backups/` | `ReadWritePaths` del unit |
-| Logs | `/opt/edge-sec-agent/logs/` | `ReadWritePaths` del unit |
+Gunicorn usa `ProtectHome=true`. Mantén las rutas fuera de `/root`.
+La aplicación admite `REPORTS_DIR` antes de `EDGE_REPORTS_DIR`. Los scripts de
+backup y restauración usan `EDGE_REPORTS_DIR` y buscan `history.db` bajo el
+directorio de datos. Cambiar solo `EDGE_DB_PATH` o `REPORTS_DIR` puede separar la
+aplicación de sus copias. Comprueba también `EDGE_INSTALL_ROOT` y `EDGE_DATA_DIR`.
+Una invocación por shell no carga automáticamente el entorno de la unidad.
 
-El unit de producción corre con `User=edgesec`, `ProtectHome=true` y
-`ProtectSystem=strict`. Por eso **ninguna ruta viva puede depender de `/root`**:
-`/root` queda oculto para el proceso y cualquier `os.path.exists()` sobre él
-devuelve `False` en silencio.
+## Servicios y diagnóstico
 
-Las rutas del código se derivan de `__file__` (nunca hardcodeadas) y admiten
-sobreescritura por variable de entorno:
+| Unidad | Comportamiento previsto |
+|---|---|
+| `edge-sec-agent.service` | Gunicorn como `edgesec` en `127.0.0.1:5000`, dos workers y reinicio ante fallo. |
+| `edge-sec-agent-health.timer` | A los dos minutos del arranque y cada dos minutos. El [watchdog](../scripts/health_watchdog.sh) intenta reiniciar la API si falla `/livez`. |
+| `edge-sec-agent-backup.timer` | Cada hora con hasta cinco minutos de retardo aleatorio. |
+| `edge-sec-agent-update.timer` | Diario con hasta treinta minutos de retardo aleatorio. Requiere activación explícita. |
+| `edge-firewall.service` | Aplica reglas al arrancar si se instala y habilita. |
+| `cowrie-alert.timer` | Opcional, cada minuto tras el primer disparo. [Configuración independiente](HONEYPOT.md). |
 
-- Reportes: `REPORTS_DIR` → `EDGE_REPORTS_DIR` → `<raíz del proyecto>/reports`
-- Secretos: `SECRETS_PATH` → `EDGE_SECRETS_PATH` → `<raíz del proyecto>/secrets.env`
-
-## Bootstrap idempotente desde cero
-
-> Requiere root y Debian/DietPi ARM64.
-
-```bash
-git clone --branch stable https://github.com/jqime/edge-sec-agent.git
-cd edge-sec-agent
-sudo ./scripts/bootstrap_debian_arm64.sh \
-  --repo-url https://github.com/jqime/edge-sec-agent.git \
-  --channel stable
-```
-
-El bootstrap valida la plataforma y el canal, crea `edgesec` y configura el servicio y sus temporizadores. En un checkout existente exige el mismo SHA y un árbol limpio. Para cambiar de versión usa el actualizador. Si encuentra una unidad local con contenido distinto, se detiene para que el operador revise las diferencias.
-
-En instalaciones anteriores con el checkout directamente en
-`/opt/edge-sec-agent`, el bootstrap crea enlaces de compatibilidad hacia
-`app/current` y `app/venv`. No mueve ni elimina el código, la configuración, los
-secretos ni los datos existentes.
-
-## Servicios systemd
-
-Units del repositorio (`systemd/`) y estado esperado en el host:
-
-| Unit | Instalado | Estado |
-|---|---|---|
-| `edge-sec-agent.service` | Sí | enabled/active (API Gunicorn, `User=edgesec`) |
-| `edge-firewall.service` | Salvo `--without-firewall` | enabled/active cuando se solicita |
-| `edge-sec-agent-health.timer` + `.service` | Sí | timer habilitado al instalar, oneshot cada 2 min |
-| `edge-sec-agent-backup.timer` + `.service` | Sí | timer habilitado al instalar, oneshot horario |
-| `edge-sec-agent-update.timer` + `.service` | Sí | timer opt-in, deshabilitado por defecto |
-
-Los `ExecStart` y `WorkingDirectory` usan el layout canónico
-`/opt/edge-sec-agent/app/current` y el entorno
-`/opt/edge-sec-agent/app/venv`. El bootstrap instala las units desde el
-checkout versionado para evitar rutas antiguas o dependencias de `/root`.
-
-El bootstrap habilita e inicia los timers de salud y backup. Comprueba también su estado actual con `systemctl is-active`. Los servicios oneshot pueden quedar inactivos entre ejecuciones correctas.
-
-Verificar timers:
+El instalador habilita los temporizadores de salud y copia. Sus tareas y la
+actualización se ejecutan como root. Una tarea `oneshot` puede estar inactiva
+después de completarse correctamente. Inspecciona la hora y el resultado.
 
 ```bash
-systemctl list-timers --all | grep edge
-systemctl status edge-sec-agent-health.timer edge-sec-agent-backup.timer --no-pager
-journalctl -u edge-sec-agent-health.service -n 5 --no-pager
+systemctl show edge-sec-agent.service -p FragmentPath -p WorkingDirectory -p User -p MainPID
+systemctl list-timers --all 'edge-sec-agent-*'
+systemctl is-enabled edge-sec-agent-update.timer
+systemctl is-active edge-sec-agent-update.timer
+systemctl show edge-sec-agent-{health,backup,update}.service \
+  -p Id -p Result -p ExecMainStatus -p ExecMainExitTimestamp -p ConditionResult
+journalctl -u edge-sec-agent-backup.service -u edge-sec-agent-update.service -n 20 --no-pager
 ```
 
-Para crear una copia puntual:
+Ante un fallo, comprueba primero el proceso y después las dependencias.
+
+```bash
+for path in livez readyz v1/global/health; do
+  curl -sS --max-time 10 -w '\nHTTP %{http_code}\n' "http://127.0.0.1:5000/$path"
+done
+curl -fsS --max-time 10 http://127.0.0.1:5000/metrics
+```
+
+- Si falla `/livez`, revisa el journal de la API, el proceso y el listener.
+- Si solo falla la preparación de SQLite, busca un mantenimiento en curso,
+  el marcador `data/.edge-restore`, permisos y espacio libre. Sigue el
+  [procedimiento de recuperación](RECOVERY_RUNBOOK.md) antes de retirar un marcador.
+- Si falla la salud global con SQLite listo, revisa Ollama, temperatura y RAM.
+  Comprueba [los límites y las cachés](ARCHITECTURE.md#cómo-interpretar-las-señales).
+- Para medir disponibilidad, registra también huecos de muestreo y reinicios.
+  Una consulta correcta o el uptime de un worker no acreditan 24 horas continuas.
+
+## Copia puntual
+
+En el layout estándar, arranca la tarea y comprueba su resultado y el directorio
+UTC publicado en el journal. Evita solaparla con otras tareas de mantenimiento.
 
 ```bash
 sudo systemctl start edge-sec-agent-backup.service
+systemctl show edge-sec-agent-backup.service -p Result -p ExecMainStatus
+journalctl -u edge-sec-agent-backup.service -n 10 --no-pager
 ```
 
-Validación recomendada:
+El [script](../scripts/backup_state.sh) prepara la copia en `.pending.*` y
+publica el directorio terminado. La retención usa `find -mtime +14` por defecto
+(`EDGE_BACKUP_RETENTION_DAYS`). Puede eliminar cualquier subdirectorio antiguo
+de primer nivel salvo `.pending.*`. Dedica `backups/` exclusivamente a esta tarea.
 
-```bash
-sudo systemd-analyze verify /etc/systemd/system/edge-sec-agent.service
-```
+La copia incluye las transacciones confirmadas de SQLite en WAL. Los informes se
+archivan después. Para obtener un punto de corte común, detén los productores.
+[Verifica los componentes y ensaya la recuperación](RECOVERY_RUNBOOK.md#5-restaurar-datos-persistentes)
+en un entorno aislado. Conserva una copia independiente fuera del dispositivo.
 
 ## Actualización automática segura (opt-in)
 
-La actualización está deshabilitada por defecto. Para habilitar:
+### Antes de cambiar el checkout
+
+Revisa el origen Git, el SHA de destino, las diferencias de dependencias y las
+unidades. Reserva una ventana sin peticiones de informes ni trabajos concurrentes.
+El agente puede seguir ejecutando código cargado de la revisión anterior mientras
+el CLI ya lee el nuevo checkout. El bloqueo compartido solo excluye restauraciones.
+
+Desde Bash, con las rutas estándar y un checkout de confianza, revisa la revisión instalada y simula la actualización.
+
+```bash
+app=/opt/edge-sec-agent/app/current
+sudo git -c safe.directory="$app" -C "$app" rev-parse HEAD
+sudo git -c safe.directory="$app" -C "$app" ls-remote origin refs/heads/stable
+sudo "$app/scripts/update_safe.sh" --channel stable --dry-run
+```
+
+La simulación comprueba el estado Git, el canal remoto y los bloqueos existentes.
+No ejecuta el backup, las pruebas ni la sonda. El canal puede avanzar después.
+Verifica una copia independiente y comprueba que la sonda elegida ya responde
+correctamente en la versión anterior.
+
+### Ejecución manual y aceptación
+
+El [actualizador](../scripts/update_safe.sh) consulta `/v1/global/health` por
+defecto. Para aplicar manualmente la actualización con ese criterio, ejecuta el script desde una shell de administración.
+
+```bash
+sudo /opt/edge-sec-agent/app/current/scripts/update_safe.sh --channel stable
+```
+
+Si el nodo funciona deliberadamente sin Ollama, puedes elegir **en su lugar**
+una comprobación más limitada. Esta acepta el servicio con SQLite listo aunque
+fallen Ollama o los umbrales de recursos. La variable solo afecta a esta ejecución.
+
+```bash
+sudo env EDGE_HEALTH_URL=http://127.0.0.1:5000/readyz \
+  /opt/edge-sec-agent/app/current/scripts/update_safe.sh --channel stable
+```
+
+1. Toma el bloqueo compartido de mantenimiento y un `update.lock` exclusivo
+   sin espera. Rechaza cambios locales, comprueba el avance de la rama local
+   de destino respecto al remoto y exige herramientas de validación.
+2. Usa el backup de la revisión anterior con el mismo descriptor compartido.
+   Después selecciona el candidato con `HEAD` desacoplado.
+3. Ejecuta compilación, Ruff, mypy y pytest con la selección predeterminada.
+   El límite predeterminado de 900 s se aplica a cada comando de validación.
+   Las dependencias y unidades instaladas se mantienen.
+4. Reinicia el servicio y prueba la URL hasta cinco veces con `curl --fail` y
+   cinco segundos por intento. Comprueba el estado HTTP sin interpretar el JSON.
+5. Tras la aceptación actualiza la rama y registra `previous_commit`, `commit`,
+   canal y hora en `data/last_update.json`. Contrasta el registro con el checkout,
+   el proceso, las sondas y el journal.
+
+### Si falla la actualización
+
+Tras instalar su manejador de errores, el script intenta restaurar el checkout
+anterior y la rama. Si ya intentó reiniciar, vuelve a reiniciar y comprueba la
+misma URL. Un fallo de la propia sonda también puede impedir validar la reversión.
+Un corte de corriente puede evitar que se ejecute el manejador.
+
+Mantén el acceso cerrado si el estado es incierto. Compara el SHA y la rama
+con lo registrado antes de empezar. Verifica los datos, el entorno Python,
+las unidades y las sondas por separado. El rollback cubre código. Si hace falta
+recuperar datos, selecciona explícitamente una copia y revisa qué filas perderías.
+
+### Programación opcional
+
+La [unidad de actualización](../systemd/edge-sec-agent-update.service) comprueba
+`/etc/edge-sec-agent/update.enabled`. El disparo periódico requiere además el
+temporizador activo. Para conservarlo tras reiniciar debe estar habilitado.
+El script directo omite esa condición. El canal predeterminado es `stable`.
+`main` y `master` requieren `EDGE_ALLOW_MAIN_UPDATE=1`.
+
+Solo tras validar la ruta manual y aceptar la ejecución de código remoto como
+root, configura `EDGE_UPDATE_CHANNEL` y, si procede, `EDGE_HEALTH_URL` en el
+fichero de entorno de la unidad. Activa la programación con los siguientes comandos.
 
 ```bash
 sudo mkdir -p /etc/edge-sec-agent
@@ -95,135 +171,41 @@ sudo touch /etc/edge-sec-agent/update.enabled
 sudo systemctl enable --now edge-sec-agent-update.timer
 ```
 
-El flujo de `scripts/update_safe.sh` incluye:
-
-1. lock (`flock`) para evitar concurrencia
-2. rechazo si el repo tiene cambios locales
-3. consulta el canal remoto (`EDGE_UPDATE_CHANNEL`, por defecto `stable`) y rechaza divergencias locales
-4. ejecuta el backup de la versión desplegada antes de cambiar el checkout
-5. valida el commit candidato con `compileall`, Ruff, Mypy y pytest
-6. reinicia solo `edge-sec-agent` y verifica la salud de la API
-7. confirma el canal y registra el commit si la comprobación pasa. Si falla la validación, el reinicio o la salud, restaura el checkout anterior y reinicia esa versión si ya se había intentado reiniciar el servicio
-
-El control de aceptación predeterminado consulta `/v1/global/health`. En una instalación sin Ollama, el operador puede elegir `EDGE_HEALTH_URL=http://127.0.0.1:5000/readyz` en la configuración de la unidad o en la invocación manual. Tras un fallo comprueba el SHA instalado, la rama, el resultado del reinicio y la respuesta real de la sonda. Una reversión del checkout no revierte datos ni dependencias.
-
-Protección adicional: `main/master` se bloquean salvo `EDGE_ALLOW_MAIN_UPDATE=1` explícito.
-
-## Backups y restore
-
-Backup:
-
-```bash
-sudo /opt/edge-sec-agent/app/current/scripts/backup_state.sh
-```
-
-Sigue el [runbook de recuperación](RECOVERY_RUNBOOK.md#5-restaurar-datos-persistentes)
-para detener los temporizadores, esperar a los trabajos en curso, excluir clientes externos y validar la restauración antes de reabrir el servicio.
-
-La copia de SQLite incluye las transacciones confirmadas en el WAL. El backup incorpora los informes, checksums SHA-256 y una verificación con `PRAGMA integrity_check`.
-
-## Watchdog y observabilidad
-
-- `scripts/health_watchdog.sh` comprueba la ruta ligera `/livez`. El diagnóstico de SQLite y Ollama está en `/v1/global/health`.
-- Si falla la sonda de vida, reinicia únicamente `edge-sec-agent` y registra el fallo.
-- `/metrics` exporta uptime, requests, errores HTTP, estado de Ollama, última actualización y commit.
+Para suspender la programación usa `sudo systemctl disable --now edge-sec-agent-update.timer`.
+Comprueba por separado la tarea en curso y la existencia del marcador de activación.
 
 ## Firewall (IPv4 + IPv6)
 
-El hardening de firewall lo gestiona `systemd/edge-firewall.service`, un unit
-`oneshot` ordenado tras `tailscaled.service`. Aplica reglas **idempotentes**
-(`iptables -C || -A`) mediante `scripts/apply_firewall.sh` y **nunca hace flush**
-de la tabla `filter`, por lo que no interfiere con las cadenas de Tailscale
-(`ts-input`/`ts-forward`).
-
-Reglas (IPv4 e IPv6 en espejo):
-
-- `ACCEPT` tcp 5000 y 11434 desde loopback (`127.0.0.1` / `::1`)
-- `DROP` tcp 5000 y 11434 para el resto
-- `ACCEPT` tcp 2222 entrando por `tailscale0` (SSH Dropbear)
-- `ACCEPT` tcp 2223 por `tailscale0` (Cowrie opcional) y `DROP` para el resto
-- `DROP` tcp 2222 para el resto
-- `ACCEPT` tcp 2223 por `tailscale0` (Cowrie opcional) y `DROP` para el resto
-- `DROP` tcp 22
-
-Aplicar / simular / revertir:
+Antes de usar [las reglas](../scripts/apply_firewall.sh), comprueba la consola,
+el acceso SSH de administración por Tailscale y el orden efectivo de ambas tablas.
 
 ```bash
-sudo /opt/edge-sec-agent/app/current/scripts/apply_firewall.sh           # aplica (idempotente)
-sudo /opt/edge-sec-agent/app/current/scripts/apply_firewall.sh --dry-run # simula sin cambiar
-sudo /opt/edge-sec-agent/app/current/scripts/apply_firewall.sh --remove  # rollback
-```
-
-Instalar y activar la persistencia:
-
-```bash
-sudo cp /opt/edge-sec-agent/app/current/systemd/edge-firewall.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now edge-firewall.service
-systemctl status edge-firewall --no-pager
+sudo /opt/edge-sec-agent/app/current/scripts/apply_firewall.sh --dry-run
 sudo iptables -S INPUT
 sudo ip6tables -S INPUT
 ```
 
-Verificar tras reaplicar (sin reboot de la Pi):
+El script comprueba y añade reglas para loopback en 5000 y 11434, y para
+`tailscale0` en 2222 y 2223. Añade descartes para el resto del tráfico hacia
+esos puertos y para 22. Una regla anterior puede cambiar el resultado.
+El acceso a Nginx en 8443 necesita una política propia.
 
-```bash
-sudo systemctl restart edge-firewall.service
-sudo iptables -L INPUT -n -v --line-numbers   # la primera regla debe seguir siendo ts-input
-sudo ip6tables -L INPUT -n -v --line-numbers
-```
+La [unidad](../systemd/edge-firewall.service) se ordena tras Tailscale.
+El script evita vaciar las cadenas. Evita restaurar tablas completas sobre
+cadenas gestionadas por Tailscale. Revisa las coincidencias antes de utilizar
+`--remove` y la persistencia de la unidad antes de reiniciar el equipo.
 
-> **Advertencia Tailscale:** NO persistir las cadenas `ts-input`/`ts-forward`
-> con `netfilter-persistent`/`iptables-restore`: `iptables-restore` hace flush
-> de la tabla `filter` y puede romper el firewall de Tailscale (riesgo de
-> lockout). Este unit evita ese escenario al no hacer flush y solo usar `-A`.
+## Integración y promoción
 
-## Seguridad y privilegios
+El [workflow](../.github/workflows/ci.yml) responde a push y PR hacia `main`
+y `chore/reconcile-agent-prompts`, además de lanzamientos manuales.
+Con Python 3.11 en Ubuntu x86_64 y ARM64 ejecuta Ruff, Gitleaks, mypy, pytest,
+compilación y controles de scripts y unidades. La verificación de systemd usa
+rutas sustituidas. La selección adicional de integración en ARM64 ejecuta
+el CLI real con datos aislados.
 
-Tareas que requieren root:
-
-- bootstrap inicial
-- instalación/activación de units
-- timers de backup/update/watchdog
-
-Tareas sin root (`edgesec`):
-
-- ejecución de Gunicorn/API
-- lectura/escritura de datos y reportes en rutas permitidas
-
-Guarda la configuración ordinaria en `config/edge-sec-agent.env` y los secretos en el fichero separado indicado en la tabla de rutas.
-
-## CI cross-arch (x86_64 + ARM64)
-
-El workflow `ci.yml` ejecuta la matriz `os: [ubuntu-latest, ubuntu-24.04-arm]`:
-
-- `ubuntu-latest` (x86_64): validaciones estándar (ruff, mypy, pytest, compileall, `bash -n`, `systemd-analyze verify`).
-- `ubuntu-24.04-arm` (ARM64 nativo): las mismas validaciones **más** los tests de integración reales.
-
-El test `@pytest.mark.integration` (`test_chat_integration_runs_real_agent`) se ejecuta **solo en ARM64**, que es la arquitectura de producción. Localmente se salta por defecto vía `addopts = "-m 'not integration'"` (pyproject.toml); se ejecuta con `pytest -m integration` (el `-m` de la CLI anula el `addopts`).
-
-Notas:
-
-- El test de integración es hardware-agnostic: aísla BD y reportes con `tmp_path`/`monkeypatch` y degrada con gracia si falta `/sys/class/thermal`.
-## Disponibilidad y capacidad
-
-- `/livez` confirma que el proceso responde. Es la comprobación del watchdog.
-- `/readyz` comprueba SQLite en modo de solo lectura y devuelve 503 si la base
-  falta o falla su comprobación. Puede tardar hasta 30 segundos en reflejar un
-  cambio por la caché del diagnóstico.
-- `/v1/global/health` conserva el diagnóstico de hardware y dependencias,
-  incluido Ollama. `/metrics` expone el espacio disponible, el tamaño del
-  archivo principal de SQLite, la latencia observada y el commit desplegado.
-- Para establecer una línea base de 24 horas, recopila `/metrics` cada minuto
-  con Prometheus, junto con el uso de memoria por unidad de systemd. Compara
-  temperatura, latencia y crecimiento de SQLite antes y durante una inferencia.
-- El inventario y los informes locales siguen disponibles cuando cae la red.
-  Comprueba esa propiedad en una instalación de ensayo antes de depender de
-  ella. El envío remoto duradero requiere un destino y una política de retención.
-
-Antes de desplegar desde `stable`, verifica los checksums de la copia en su
-directorio con `sha256sum -c SHA256SUMS`. Copia `history.db` a una ruta temporal,
-ejecuta `PRAGMA integrity_check` sobre esa copia y comprueba el historial de
-métricas. Tras el despliegue registra el commit anterior, el nuevo y el estado
-de los tres endpoints. El actualizador registra ambos commits para las
-actualizaciones nuevas en `data/last_update.json`.
+Revisa el resultado del SHA concreto y compara los árboles antes de promover
+`main` a `stable`. Un merge puede cambiar el SHA sin cambiar los archivos.
+Un push a `stable` no dispara por sí solo este workflow. GitHub Actions no
+instala la revisión en el nodo. Los canales, las etiquetas publicadas y el
+commit en ejecución tienen ciclos distintos.

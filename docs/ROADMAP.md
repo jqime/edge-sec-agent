@@ -1,46 +1,41 @@
-# Roadmap de Mejoras — Edge Security Agent
+# Prioridades y propuestas de Edge Security Agent
 
-Las prioridades operativas parten de la [comprobación en hardware](../README.md#reference-deployment). Queda pendiente reunir 24 horas continuas de muestras con los huecos y reinicios identificados, y ensayar en un sistema desechable la recuperación ante pérdida de alimentación. Para validar las integraciones al desplegar, registra por separado una entrega real de Telegram y una consulta completa al RAG.
+Esta página separa los resultados documentados de las tareas pendientes y
+las ideas en estudio. Las prioridades proceden del backlog del proyecto.
+El alcance operativo actual es un único nodo.
 
-Las siguientes propuestas se agrupan por área. Las prioridades alta, media y baja se representan mediante 🔴, 🟡 y 🟢.
+## Completado con alcance acotado
 
-## 1. Higiene del repositorio
-| # | Tarea | Prioridad | Notas |
-|---|---|---|---|
-| P1.1 | Purga de bloat: `picoclaw_aarch64.deb` (~20 MB) del histórico | 🟢 | No es secreto; reduciría `.git` de 21M a ~2M. Requiere `filter-repo` + `--force`. |
-| P1.2 | Limpiar "runs fantasma" de Actions (SHA pre-purga) | 🟢 | Solo estético; se autopurgan con el tiempo o vía API/soporte. |
+- [Instalación repetida y rollback en ARM64 emulado](ARCHITECTURE.md#evidencia-y-límites)
+  con datos sintéticos y una respuesta HTTP 503 inducida.
+- [Restauración por etapas](RECOVERY_RUNBOOK.md) con bloqueo cooperativo,
+  pruebas de fallo y recuperación tras una interrupción de proceso.
+- [CI en dos arquitecturas](OPERATIONS.md#integración-y-promoción) con una
+  selección de integración para ejecutar el agente real en ARM64.
 
-## 2. Seguridad
-| # | Tarea | Prioridad | Notas |
-|---|---|---|---|
-| P2.1 | Rotar `SECRET_KEY` (placeholder en `secrets.env`) | 🟡 | No usado hoy para sesiones; dejado consistente. |
-| P2.2 | Alertas proactivas (Telegram) ante umbrales (temp, RAM, score) | 🟡 | Cadena `mcp_tools → legacy/scripts/telegram-notify.sh`. |
-| P2.3 | Verificación de integridad periódica de `history.db` | 🟢 | `backup.timer` ya verifica al respaldar. |
-| P2.4 | Firma/verificación de artefactos de release (SBOM) | 🟢 | Supply chain. |
+## En curso
 
-## 3. Calidad y pruebas
-| # | Tarea | Prioridad | Notas |
-|---|---|---|---|
-| P3.1 | Cubrir rutas críticas de fallo | 🟡 | Elegir los casos según impacto y cobertura medida en la revisión actual. |
-| P3.2 | Ampliar tests de integración en CI | 🟡 | Hoy solo `test_chat_integration_runs_real_agent`. |
-| P3.3 | Test de contrato contra `docs/api_spec.yaml` | 🟢 | Validar que los endpoints cumplen el esquema. |
-| P3.4 | Rehabilitar/limpiar herramientas de `legacy/` o eliminarlas | 🟢 | Decidir soporte o retirada definitiva. |
+Sin tareas en curso confirmadas en el registro consultado el 14 de diciembre
+de 2026.
 
-## 4. Operación y observabilidad
-| # | Tarea | Prioridad | Notas |
-|---|---|---|---|
-| P4.1 | Dashboards/alertas Prometheus (Grafana en nodo auxiliar) | 🟡 | `/metrics` ya expone score, temp, RAM, ssh_failures. |
-| P4.2 | `update.timer` opt-in: validar flujo de rollback en staging | 🟢 | Ejercitar `update_safe.sh` end-to-end. |
-| P4.3 | Notas de capacidad (RAM/térmico) para cargas LLM mayores | 🟢 | Registrar el modelo, la memoria y la carga de cada ensayo. |
+## Validaciones pendientes
 
-## 5. Plataforma (largo plazo)
-| # | Tarea | Prioridad | Notas |
-|---|---|---|---|
-| P5.1 | HA multi-nodo (agregación de métricas) | 🟢 | Fuera del alcance mono-nodo actual. |
-| P5.2 | Análisis/anomalías con modelo local propio | 🟢 | Depende de capacidad del hardware. |
-| P5.3 | Endurecimiento adicional: SELinux/AppArmor perfil dedicado | 🟢 | systemd ya aplica `ProtectSystem=strict`. |
+| Objetivo | Evidencia que falta |
+|---|---|
+| Disponibilidad del nodo | 24 horas continuas de muestras con huecos y reinicios identificados. |
+| Recuperación tras pérdida de alimentación | Ensayo en un sistema desechable y cotejo de datos tras el arranque. |
+| Actualización por temporizador | Ejecución programada en un entorno de ensayo con validación de la reversión. |
+| Integraciones opcionales | Entrega real de Telegram y consulta completa con recuperación vectorial en la instalación evaluada. |
 
-## Criterio de aceptación por tarea
-- Cambios de código: `pytest`, `ruff`, `mypy`, `compileall`, `bash -n` en verde.
-- Cambios de CI/infra: workflow verde en **ambas** arquitecturas.
-- Reescrituras de historia / firewall / systemd: backup previo en `/var/backups/edge-sec-agent/` + aprobación del owner.
+## Propuestas en estudio
+
+| Área | Prioridad media | Prioridad baja |
+|---|---|---|
+| Seguridad | Revisar la rotación de secretos y alertas por temperatura, memoria y puntuación. | Comprobaciones adicionales de SQLite, firma de artefactos, inventario de componentes y perfil SELinux o AppArmor. |
+| Calidad | Ampliar la integración y los casos de fallo según el riesgo observado. | Probar el contrato OpenAPI y revisar las utilidades de `legacy/`. |
+| Operación | Paneles y alertas con Prometheus y Grafana. El recuento de fallos SSH está en `/api/metrics`. | Medir memoria y temperatura con modelos mayores. |
+| Repositorio y plataforma | — | Revisar el tamaño del historial y ejecuciones antiguas. Explorar agregación entre nodos y análisis local de anomalías. |
+
+Para cambios de código, consulta las [pruebas locales](../README.md#development-and-testing).
+Para cambios de CI, revisa ambas arquitecturas. El backlog exige aprobación del
+responsable y copia previa para cambios de historial, firewall o systemd.

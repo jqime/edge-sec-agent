@@ -25,11 +25,11 @@ componentes de esa copia y documenta un ensayo de restauración aislado.
 ## Informe y análisis opcional
 
 Para demostrar la generación de informes usa el entorno temporal del
-[README](../README.md#development-and-testing). Generar el informe registra una
-medición y puede escribir un archivo. Usa datos sintéticos al enseñar eventos
+[README](../README.md#quick-start). El modo `--security --json` registra una
+medición. El modo `--html` consulta el historial y escribe un archivo. Usa datos sintéticos al enseñar eventos
 de Cowrie. Si demuestras el RAG, registra el modelo, la latencia observada y el
 resultado de esa consulta.
 
-Cierra con el [estado verificado de la placa](../README.md#reference-deployment)
+Cierra con el [registro histórico de la placa](../README.md#reference-deployment)
 y la [guía de recuperación](RECOVERY_RUNBOOK.md). Las cifras de rendimiento y
 disponibilidad requieren indicar equipo, intervalo y carga de la medición.
