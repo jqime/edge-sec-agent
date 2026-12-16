@@ -16,6 +16,7 @@ Sensor opcional en la tailnet -> Cowrie :2223 -> log local
     -> alertas Telegram, si están configuradas
     -> CLI RAG bajo demanda, con índice propio y Ollama en loopback :11434
 
+Muestreo   -> CLI cada 15 minutos -> SQLite sin crear informes
 Watchdog   -> /livez
 Backup     -> copia SQLite e informes si existen, manifiesto y SHA256SUMS
 Restore    -> bloqueo exclusivo, preparación y activación en mantenimiento

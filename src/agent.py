@@ -6,6 +6,7 @@ calcula un score de seguridad y persiste en base de datos SQLite unificada.
 Uso CLI: sec-agent --security [--json] [--html]
 """
 
+import ipaddress
 import json
 import logging
 import os
@@ -122,19 +123,31 @@ def _count_ssh_failures() -> int:
         try:
             with open(p, "r", errors="ignore") as f:
                 for line in f:
-                    if "Failed password" in line or "authentication failure" in line.lower():
+                    if ("Failed password" in line or "authentication failure" in line.lower()
+                            or "Bad password attempt" in line or "Bad PAM password attempt" in line):
                         total += 1
         except (OSError, UnicodeDecodeError) as exc:
             logger.warning("No se pudo leer %s: %s", p, exc)
     return total
 
 
-def _get_open_ports() -> list[str]:
-    """
-    Escanea puertos TCP en estado LISTEN usando ss, netstat o /proc/net/tcp.
-    Devuelve lista ordenada de puertos como strings.
-    """
+def _listener_ports() -> tuple[list[str], list[str]]:
+    """Return all TCP ports and those with at least one non-loopback bind."""
     ports: set[str] = set()
+    nonlocal_ports: set[str] = set()
+
+    def record(address: str, port: str) -> None:
+        ports.add(port)
+        try:
+            ip = ipaddress.ip_address(address.strip("[]").split("%")[0])
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
+            if ip.is_loopback:
+                return
+        except ValueError:
+            pass  # Wildcards and unrecognised binds are never assumed local.
+        nonlocal_ports.add(port)
+
     for cmd, state_index, address_index in (
         ("ss -Hltn", 0, 3),
         ("netstat -tln", 5, 3),
@@ -146,24 +159,41 @@ def _get_open_ports() -> list[str]:
             fields = line.split()
             if len(fields) <= max(state_index, address_index) or fields[state_index] != "LISTEN":
                 continue
-            port = fields[address_index].rsplit(":", 1)[-1]
+            host, _, port = fields[address_index].rpartition(":")
             if port.isdecimal():
-                ports.add(port)
-        return sorted(ports, key=int)
+                record(host, port)
+        if ports:
+            break
+    else:
+        for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                with open(path, encoding="ascii") as stream:
+                    next(stream, None)
+                    for line in stream:
+                        fields = line.split()
+                        if len(fields) >= 4 and fields[3] == "0A":
+                            addr, raw_port = fields[1].split(":")
+                            packed = b"".join(
+                                int(addr[i:i+8], 16).to_bytes(4, sys.byteorder)
+                                for i in range(0, len(addr), 8)
+                            )
+                            record(str(ipaddress.ip_address(packed)), str(int(raw_port, 16)))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as exc:
+                logger.warning("No se pudieron leer los puertos de %s: %s", path, exc)
+    return sorted(ports, key=int), sorted(nonlocal_ports, key=int)
 
-    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
-        try:
-            with open(path, encoding="ascii") as stream:
-                next(stream, None)
-                for line in stream:
-                    fields = line.split()
-                    if len(fields) >= 4 and fields[3] == "0A":
-                        ports.add(str(int(fields[1].rsplit(":", 1)[-1], 16)))
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError) as exc:
-            logger.warning("No se pudieron leer los puertos de %s: %s", path, exc)
-    return sorted(ports, key=int)
+
+def _unexpected_ports(ports: list[str]) -> list[str]:
+    expected = os.getenv("EDGE_EXPECTED_TCP_PORTS", "").split(",")
+    allowed = {p.strip() for p in expected if p.strip().isdecimal()}
+    return sorted(set(ports) - allowed, key=int)
+
+
+def _ssh_logs_readable() -> bool:
+    paths = os.environ.get("SSH_LOG_PATHS", "/var/log/auth.log,/var/log/secure").split(",")
+    return any(os.path.isfile(path) and os.access(path, os.R_OK) for path in paths)
 
 
 def _get_temperature_c() -> float | None:
@@ -209,8 +239,7 @@ def _get_ram_usage_percent() -> float | None:
 #   RAM >60%: 0.8 pts por punto extra, tope 25  — presión de memoria = riesgo de OOM
 def _compute_score(ssh: int, ports: list[str], temp: float | None, ram: float | None) -> int:
     penalties = float(min(ssh * 2, 60))
-    allowed = {22, 80, 443, 25, 53}
-    risk_ports = sum(1 for p in ports if int(p) not in allowed)
+    risk_ports = len(_unexpected_ports(ports))
     penalties += float(min(risk_ports * 8, 40))
     if temp is not None and temp > 55:
         penalties += min((temp - 55) * 1.5, 25)
@@ -336,10 +365,10 @@ def save_report(text: str) -> str:
 def cmd_html() -> str:
     """Genera y guarda un informe HTML con gráfico de 7 días."""
     ssh = _count_ssh_failures()
-    ports = _get_open_ports()
+    ports, external = _listener_ports()
     temp = _get_temperature_c()
     ram = _get_ram_usage_percent()
-    score = _compute_score(ssh, ports, temp, ram)
+    score = _compute_score(ssh, external, temp, ram)
     history7 = get_last_days_scores(7)
     recs = _generate_html_recommendations(ssh, ports, temp, ram)
     html = _format_html_report(score, ssh, ports, temp, ram, recs=recs, history7=history7)
@@ -356,10 +385,10 @@ def cmd_security(json_output: bool = False) -> dict[str, Any]:
     """
     try:
         ssh = _count_ssh_failures()
-        ports = _get_open_ports()
+        ports, external = _listener_ports()
         temp = _get_temperature_c()
         ram = _get_ram_usage_percent()
-        score = _compute_score(ssh, ports, temp, ram)
+        score = _compute_score(ssh, external, temp, ram)
 
         insert_metric(
             score=score,
@@ -374,6 +403,8 @@ def cmd_security(json_output: bool = False) -> dict[str, Any]:
                 "score": score,
                 "ssh_failures": ssh,
                 "open_ports": ports,
+                "unexpected_tcp_ports": _unexpected_ports(external),
+                "ssh_logs_readable": _ssh_logs_readable(),
                 "temp_c": temp,
                 "ram_percent": ram,
                 "report_path": None,
@@ -409,7 +440,8 @@ def main() -> None:
     if "--html" in args:
         cmd_html()
     elif "--security" in args:
-        cmd_security(json_output="--json" in args)
+        if cmd_security(json_output="--json" in args).get("error"):
+            sys.exit(1)
     else:
         print("Uso: sec-agent --security [--json] [--html]")
 

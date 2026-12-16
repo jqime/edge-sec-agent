@@ -39,7 +39,7 @@ cambio. El instalador comprueba el SHA de su nuevo clon antes de continuar.
 
 ```bash
 sudo ./install.sh --channel stable --without-firewall
-systemctl is-active edge-sec-agent edge-sec-agent-health.timer edge-sec-agent-backup.timer
+systemctl is-active edge-sec-agent edge-sec-agent-health.timer edge-sec-agent-backup.timer edge-sec-agent-sample.timer
 curl -fsS --max-time 5 http://127.0.0.1:5000/livez
 curl -fsS --max-time 10 http://127.0.0.1:5000/readyz
 ```

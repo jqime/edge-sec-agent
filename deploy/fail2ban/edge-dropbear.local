@@ -1,0 +1,9 @@
+# Optional for DietPi with Dropbear on TCP 2222, using the distro filter.
+[dropbear]
+enabled = true
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=dropbear.service
+port = 2222
+findtime = 10m
+maxretry = 6
+bantime = 5m

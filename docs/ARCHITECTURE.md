@@ -25,6 +25,7 @@ El flujo básico funciona con Python y SQLite. Se pueden consultar el
 | Operación normal | Persistencia observable |
 |---|---|
 | `GET /api/metrics`, `GET /metrics` y sondas | El muestreo en vivo no añade filas al historial. |
+| `edge-sec-agent-sample.timer` | Una medición cada 15 minutos mediante la CLI en modo JSON. |
 | `scripts/sec-agent --security` | Inserta una fila y guarda un informe de texto. |
 | `scripts/sec-agent --security --json` | Inserta una fila e imprime JSON con `report_path: null`. |
 | `scripts/sec-agent --html` | Genera HTML con recomendaciones y medias diarias de hasta siete días. La muestra actual no se inserta en SQLite. |
@@ -36,16 +37,20 @@ segundo. Dos escrituras del mismo formato en el mismo segundo pueden coincidir.
 
 ## Cómo interpretar las señales
 
-El [recolector](../src/agent.py) busca dos patrones de fallo SSH en los archivos
+El [recolector](../src/agent.py) busca patrones de fallo SSH en los archivos
 de `SSH_LOG_PATHS` (por defecto `/var/log/auth.log` y `/var/log/secure`). El valor refleja los ficheros legibles en el momento de la
 consulta. La rotación altera el recuento. Comprueba el formato de los logs del
 servidor SSH instalado, especialmente con Dropbear o registros solo en journald.
 
 La puntuación parte de 100 y resta penalizaciones acotadas por fallos SSH, puertos
-TCP en escucha fuera de una lista fija, temperatura y ocupación de RAM. La lista
-incluye 22, 25, 53, 80 y 443. Incluso un puerto de administración previsto o un
-listener local puede penalizar el resultado. La exposición externa depende además
-de las interfaces, el firewall y las políticas de red.
+TCP, temperatura y RAM. Cada puerto con alguna escucha fuera de loopback
+resta ocho puntos hasta un máximo de 40, salvo que figure en
+`EDGE_EXPECTED_TCP_PORTS` (lista vacía por defecto). Un puerto que escucha
+también en todas las interfaces sigue contando. La lista identifica números
+de puerto, sin comprobar qué proceso los ocupa. El firewall y la red
+determinan la exposición real. En `/api/metrics`, `ssh_logs_readable` indica
+si existe al menos un archivo de autenticación legible. La API no consulta
+el journal de Dropbear. Compara los valores anteriores a 1.4 con cautela.
 
 En [sec_web.py](../src/sec_web.py), cada worker conserva su propia caché y sus
 contadores. Al alternar entre workers, dos lecturas consecutivas de un contador
