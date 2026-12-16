@@ -29,11 +29,12 @@ Una invocación por shell no carga automáticamente el entorno de la unidad.
 | `edge-sec-agent.service` | Gunicorn como `edgesec` en `127.0.0.1:5000`, dos workers y reinicio ante fallo. |
 | `edge-sec-agent-health.timer` | A los dos minutos del arranque y cada dos minutos. El [watchdog](../scripts/health_watchdog.sh) intenta reiniciar la API si falla `/livez`. |
 | `edge-sec-agent-backup.timer` | Cada hora con hasta cinco minutos de retardo aleatorio. |
+| `edge-sec-agent-sample.timer` | Como `edgesec`, a los tres minutos del arranque y cada 15 minutos. Inserta una muestra sin generar informes. |
 | `edge-sec-agent-update.timer` | Diario con hasta treinta minutos de retardo aleatorio. Requiere activación explícita. |
 | `edge-firewall.service` | Aplica reglas al arrancar si se instala y habilita. |
 | `cowrie-alert.timer` | Opcional, cada minuto tras el primer disparo. [Configuración independiente](HONEYPOT.md). |
 
-El instalador habilita los temporizadores de salud y copia. Sus tareas y la
+El instalador habilita los temporizadores de salud, muestreo y copia. El watchdog, las copias y la
 actualización se ejecutan como root. Una tarea `oneshot` puede estar inactiva
 después de completarse correctamente. Inspecciona la hora y el resultado.
 
@@ -42,7 +43,7 @@ systemctl show edge-sec-agent.service -p FragmentPath -p WorkingDirectory -p Use
 systemctl list-timers --all 'edge-sec-agent-*'
 systemctl is-enabled edge-sec-agent-update.timer
 systemctl is-active edge-sec-agent-update.timer
-systemctl show edge-sec-agent-{health,backup,update}.service \
+systemctl show edge-sec-agent-{health,backup,sample,update}.service \
   -p Id -p Result -p ExecMainStatus -p ExecMainExitTimestamp -p ConditionResult
 journalctl -u edge-sec-agent-backup.service -u edge-sec-agent-update.service -n 20 --no-pager
 ```
@@ -64,6 +65,43 @@ curl -fsS --max-time 10 http://127.0.0.1:5000/metrics
   Comprueba [los límites y las cachés](ARCHITECTURE.md#cómo-interpretar-las-señales).
 - Para medir disponibilidad, registra también huecos de muestreo y reinicios.
   Una consulta correcta o el uptime de un worker no acreditan 24 horas continuas.
+
+## Muestreo y migración a 1.4
+
+El actualizador solo cambia el checkout. Tras validar el nuevo código, revisa
+las diferencias con las unidades instaladas. Para añadir el muestreo a una
+instalación estándar donde aún faltan ambas unidades, ejecuta desde `app/current`:
+
+```bash
+sudo systemd-analyze verify systemd/edge-sec-agent-sample.{service,timer}
+sudo cp -n systemd/edge-sec-agent-sample.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now edge-sec-agent-sample.timer
+systemctl show edge-sec-agent-sample.service -p Result -p ExecMainExitTimestamp
+sudo sqlite3 -readonly /opt/edge-sec-agent/data/history.db 'SELECT count(*), max(timestamp) FROM metrics;'
+```
+
+El timestamp es UTC. La tarea tiene un límite de 60 segundos y comparte el
+bloqueo de mantenimiento. Si la restauración está activa, omite la escritura
+y sale con código 75. Un equipo apagado no recupera muestras perdidas.
+Antes de volver a una versión anterior, desactiva el temporizador con
+`systemctl disable --now edge-sec-agent-sample.timer`, espera al servicio
+y recupera las unidades y la configuración anteriores.
+
+Para ajustar la puntuación, define `EDGE_EXPECTED_TCP_PORTS` en
+`config/edge-sec-agent.env` tras verificar cada servicio. El cambio se aplica
+al siguiente arranque de la API y al siguiente muestreo. La lista no cambia
+las reglas de red. Conserva una copia del fichero antes de modificarlo.
+
+### Dropbear opcional
+
+La [plantilla de Fail2Ban](../deploy/fail2ban/edge-dropbear.local) presupone
+Dropbear en TCP 2222, journald y el filtro de la distribución. Comprueba el
+filtro con registros sintéticos, conserva una segunda vía administrativa y
+verifica la configuración con `fail2ban-client -t` antes de recargarla.
+Comprueba `fail2ban-client get dropbear journalmatch` y una nueva sesión SSH.
+Para revertir, retira solo la plantilla añadida en `/etc/fail2ban/jail.d/`,
+valida y recarga Fail2Ban. El instalador no activa esta opción.
 
 ## Copia puntual
 

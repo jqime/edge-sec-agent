@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0]
+
+- Record samples every 15 minutes on native installs without writing reports.
+- Exclude loopback-only listeners from scoring and expose unexpected ports and SSH log availability.
+- Preserve Cowrie alert state outside the checkout and append new events to compatible vector indexes.
+- Include a separate Dropbear jail template, staged recovery and cooperative maintenance locking.
+- Existing nodes require [unit migration](docs/OPERATIONS.md#muestreo-y-migración-a-14). See the [recovery runbook](docs/RECOVERY_RUNBOOK.md) before restoring data.
+
 ## [1.3.0] - 2026-12-05
 
 - Add SQLite readiness independent of Ollama and storage metrics.

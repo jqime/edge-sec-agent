@@ -56,6 +56,10 @@ PY
 
 ## Notificaciones a Telegram
 
+La unidad instalada usa `/opt/edge-sec-agent/secrets.env` y conserva el estado en
+`/opt/edge-sec-agent/data`. Verifica ambas rutas como `edgesec` antes de migrar
+el script a `app/current`. Los valores de la tabla describen el script independiente.
+
 El [temporizador](../systemd/cowrie-alert.timer) dispara el
 [servicio](../systemd/cowrie-alert.service) a los 90 segundos del arranque
 y después cada minuto. El [script](../scripts/cowrie_alert.sh) usa `flock`

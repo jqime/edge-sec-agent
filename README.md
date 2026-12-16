@@ -19,6 +19,7 @@ flowchart TD
     Proxy["Optional Nginx"] -->|HTTP on loopback| API["Gunicorn + Flask"]
     Watch["Watchdog"] -->|GET /livez| API
     API -->|Report request| CLI["sec-agent CLI"]
+    Timer["15-minute sampler"] -->|JSON mode| CLI
     CLI -->|Record sample| DB[("SQLite · WAL")]
     CLI -->|Save report| Reports["Text or HTML"]
     DB --> Backup["Hourly backup"]
@@ -32,8 +33,9 @@ Report requests run the CLI synchronously. A separate timer triggers backups.
 
 **Reading a dashboard and collecting history are separate operations.** Scraping
 `/metrics` leaves the sample count unchanged. Running `scripts/sec-agent --security`
-adds a row and saves a text report. The supplied timers handle maintenance.
-Schedule the CLI separately for regular measurements. On startup the agent
+adds a row and saves a text report. The native installer enables a
+[15-minute timer](systemd/edge-sec-agent-sample.timer) that records one row per
+run without generating a report. Existing nodes need the [unit migration](docs/OPERATIONS.md#muestreo-y-migración-a-14). On startup the agent
 prunes samples older than 30 days. Report files have a separate lifecycle.
 
 ## Quick start
@@ -100,7 +102,7 @@ administrator only when ready to create the account, install packages and start 
 
 ```bash
 sudo ./install.sh --channel stable --without-firewall
-systemctl is-active edge-sec-agent edge-sec-agent-health.timer edge-sec-agent-backup.timer
+systemctl is-active edge-sec-agent edge-sec-agent-health.timer edge-sec-agent-backup.timer edge-sec-agent-sample.timer
 curl -fsS --max-time 10 http://127.0.0.1:5000/readyz
 systemctl list-timers --all 'edge-sec-agent-*'
 ```
@@ -125,9 +127,11 @@ the selected revision. [Setup and operator inputs](docs/SETUP.md)
 | `GET /metrics` | Prometheus text with resource, storage, request, score and build metrics. HTTP counters and process uptime belong to the responding worker. |
 | `GET /api/metrics` | Live JSON snapshot including SSH failures and listening ports. |
 
-The score combines security signals and resource pressure. A legitimate service
-on a nonstandard port can lower it. Missing or unreadable logs can yield zero
-SSH failures. Check the underlying signals before interpreting a change.
+The score combines security signals and resource pressure. Check
+`unexpected_tcp_ports` and `ssh_logs_readable` on `/api/metrics`. Loopback-only
+listeners are excluded. Set `EDGE_EXPECTED_TCP_PORTS` to a comma-separated
+list of reviewed services. A bind alone cannot establish remote reachability.
+Missing or unreadable logs can yield zero SSH failures.
 
 The [API reference](docs/api_spec.yaml) also covers the dashboard, Cowrie summary,
 model listing and report requests. `GET /v1/models` advertises `sec-agent`.

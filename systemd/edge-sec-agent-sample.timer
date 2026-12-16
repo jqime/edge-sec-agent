@@ -1,0 +1,10 @@
+[Unit]
+Description=Record local security metrics every 15 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

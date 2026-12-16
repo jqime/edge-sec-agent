@@ -54,12 +54,12 @@ Identifica la fecha de la copia y qué escrituras posteriores sustituirá. Reser
 1. Abre la ventana de mantenimiento y detén la entrada de nuevas operaciones, incluidos clientes externos, tareas cron y productores manuales. Detén los temporizadores para evitar nuevas ejecuciones.
 
    ```bash
-   sudo systemctl stop edge-sec-agent-health.timer edge-sec-agent-backup.timer edge-sec-agent-update.timer
+   sudo systemctl stop edge-sec-agent-health.timer edge-sec-agent-backup.timer edge-sec-agent-sample.timer edge-sec-agent-update.timer
    systemctl list-jobs --no-pager
-   systemctl show edge-sec-agent-{health,backup,update}.service -p Id -p ActiveState -p SubState -p Result
+   systemctl show edge-sec-agent-{health,backup,sample,update}.service -p Id -p ActiveState -p SubState -p Result
    ```
 
-   Espera a que termine cualquier trabajo en curso. Repite ambas consultas hasta que las tres unidades estén inactivas y sin trabajos en cola. Investiga cualquier fallo antes de continuar. Interrumpir un actualizador en curso podría cortar su reversión.
+   Espera a que termine cualquier trabajo en curso. Repite ambas consultas hasta que las unidades instaladas estén inactivas y sin trabajos en cola. Investiga cualquier fallo antes de continuar. Interrumpir un actualizador en curso podría cortar su reversión.
 
 2. Detén el agente. Mantén detenidos los clientes externos durante toda la ventana. Si necesitas preservar el estado actual, haz ahora una copia independiente y verifícala antes de sustituirlo.
 
@@ -164,7 +164,7 @@ Un 503 global puede señalar un fallo de Ollama incluso con SQLite listo. Contra
 
 ## 7) Volver a producción
 
-Restablece únicamente los temporizadores, productores y accesos que estaban activos al abrir la ventana. Comprueba la próxima ejecución de los temporizadores de backup y salud, y verifica el acceso habitual a través del proxy. Deja registrado el directorio de la copia restaurada, el resultado y cualquier incidencia.
+Restablece únicamente los temporizadores, productores y accesos que estaban activos al abrir la ventana. Comprueba la próxima ejecución de los temporizadores de backup, muestreo y salud, y verifica el acceso habitual a través del proxy. Deja registrado el directorio de la copia restaurada, el resultado y cualquier incidencia.
 
 ## Activación y recuperación tras un fallo
 

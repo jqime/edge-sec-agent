@@ -31,9 +31,11 @@ from flask import Flask, Response, g, jsonify, request
 from src.agent import (
     _compute_score,
     _count_ssh_failures,
-    _get_open_ports,
     _get_ram_usage_percent,
     _get_temperature_c,
+    _listener_ports,
+    _ssh_logs_readable,
+    _unexpected_ports,
 )
 from src.database import DB_PATH, get_latest
 from src.maintenance import MaintenanceError, shared
@@ -222,10 +224,10 @@ def _get_live_security_score() -> int | None:
     """Calcula el score actual sin depender de una fila SQLite reciente."""
     try:
         ssh = _count_ssh_failures()
-        ports = _get_open_ports()
+        _, external = _listener_ports()
         temp = _get_temperature_c()
         ram = _get_ram_usage_percent()
-        return int(_compute_score(ssh, ports, temp, ram))
+        return int(_compute_score(ssh, external, temp, ram))
     except (OSError, subprocess.SubprocessError, ValueError, TypeError) as exc:
         logger.debug("No se pudo calcular el score vivo: %s", exc)
         return None
@@ -465,15 +467,17 @@ def api_metrics() -> tuple[Response, int]:
     """
     try:
         ssh = _count_ssh_failures()
-        ports = _get_open_ports()
+        ports, external = _listener_ports()
         temp = _get_temperature_c()
         ram = _get_ram_usage_percent()
-        score = _compute_score(ssh, ports, temp, ram)
+        score = _compute_score(ssh, external, temp, ram)
         return jsonify(
             {
                 "score": score,
                 "ssh_failures": ssh,
                 "open_ports": ports,
+                "unexpected_tcp_ports": _unexpected_ports(external),
+                "ssh_logs_readable": _ssh_logs_readable(),
                 "temp_c": temp,
                 "ram_percent": ram,
             }

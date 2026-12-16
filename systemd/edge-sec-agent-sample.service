@@ -1,0 +1,19 @@
+[Unit]
+Description=Record one local Edge Security Agent sample
+After=edge-sec-agent.service
+
+[Service]
+Type=oneshot
+User=edgesec
+Group=edgesec
+WorkingDirectory=/opt/edge-sec-agent/app/current
+EnvironmentFile=-/opt/edge-sec-agent/config/edge-sec-agent.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/env /opt/edge-sec-agent/app/venv/bin/python -m src.agent --security --json
+StandardOutput=null
+TimeoutStartSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/edge-sec-agent/data

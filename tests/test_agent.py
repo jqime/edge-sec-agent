@@ -50,7 +50,7 @@ def test_open_ports_falls_back_to_ipv4_and_ipv6_listeners():
         patch("subprocess.run", side_effect=subprocess.CalledProcessError(127, "missing")),
         patch("builtins.open", side_effect=[mock_open(read_data=value)() for value in (ipv4, ipv6)]),
     ):
-        assert agent._get_open_ports() == ["22", "443"]
+        assert agent._listener_ports() == (["22", "443"], ["22", "443"])
 
 
 # ── _compute_score ────────────────────────────────────────────────────────
@@ -71,7 +71,8 @@ class TestComputeScore:
             agent._compute_score(0, ["8080", "3306", "21", "23", "111"], None, None) == 60
         )  # 5*8=40 capped
 
-    def test_allowed_ports_no_penalty(self):
+    def test_allowed_ports_no_penalty(self, monkeypatch):
+        monkeypatch.setenv("EDGE_EXPECTED_TCP_PORTS", "22,80,443,25,53")
         assert agent._compute_score(0, ["22", "80", "443", "25", "53"], None, None) == 100
 
     def test_temperature_penalty(self):
