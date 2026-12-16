@@ -172,7 +172,7 @@ class TestMetrics:
 
 class TestApiMetrics:
     @patch("src.sec_web._count_ssh_failures", return_value=5)
-    @patch("src.sec_web._get_open_ports", return_value=["8080"])
+    @patch("src.sec_web._listener_ports", return_value=(["8080"], ["8080"]))
     @patch("src.sec_web._get_temperature_c", return_value=55.0)
     @patch("src.sec_web._get_ram_usage_percent", return_value=70.0)
     @patch("src.sec_web._compute_score", return_value=85)

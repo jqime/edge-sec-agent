@@ -9,9 +9,15 @@ La API del agente genera informes por CLI y carece de conexión con este índice
 | Comando | Datos que usa | Efectos |
 |---|---|---|
 | `ask` con `RAG_TOP_K=0` (predeterminado) | Resumen calculado a partir del log actual | Pide una respuesta al modelo de chat. Omite la búsqueda vectorial. |
-| `ingest` | Último MiB del log, hasta 100 eventos recientes | Solicita embeddings a Ollama y reemplaza el índice en una transacción SQLite. |
+| `ingest` | Último MiB del log, hasta 100 eventos recientes | Añade solo textos nuevos en una transacción SQLite. |
 | `stats` | Tabla de eventos del índice | Abre la base y puede crearla. Puede indicar cero ante un error de consulta. |
 | `ask` con `RAG_TOP_K` de 1 a 5 | Resumen actual y fragmentos del último índice | Calcula el vector de la pregunta, recupera vecinos con sqlite-vec y consulta el modelo. |
+
+La versión 1.4 conserva los vectores existentes si el esquema coincide. Antes de
+migrar, copia la base y confirma que se usa el mismo modelo de embeddings.
+Un cambio de modelo requiere otro `RAG_DB`. Se deduplica por texto normalizado,
+así que dos eventos con el mismo texto se agrupan. El índice crece sin poda
+automática. La ventana limita la lectura del log, no el tamaño del índice.
 
 La ventana del log puede avanzar desde la última indexación. Repite `ingest`
 para incluir sucesos recientes o actualizar un índice antiguo. Se omite el

@@ -140,7 +140,7 @@ ENV
   chown "root:$SERVICE_USER" "$ENV_FILE"
 fi
 
-units=(edge-sec-agent.service edge-sec-agent-{health,backup,update}.{service,timer})
+units=(edge-sec-agent.service edge-sec-agent-{health,backup,sample,update}.{service,timer})
 if (( FIREWALL )); then units+=(edge-firewall.service); fi
 staged=$(mktemp -d)
 trap 'rm -rf -- "$staged"' EXIT
@@ -160,7 +160,7 @@ for unit in "${units[@]}"; do
 done
 systemctl daemon-reload
 if (( FIREWALL )); then systemctl enable --now edge-firewall.service; fi
-systemctl enable --now edge-sec-agent.service edge-sec-agent-health.timer edge-sec-agent-backup.timer
+systemctl enable --now edge-sec-agent.service edge-sec-agent-health.timer edge-sec-agent-backup.timer edge-sec-agent-sample.timer
 curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 --max-time 10 \
   http://127.0.0.1:5000/readyz >/dev/null || die "SQLite no está preparado; revise edge-sec-agent.service"
 metadata="$INSTALL_ROOT/data/last_update.json"
@@ -174,4 +174,4 @@ PY
   chmod 0644 "$tmp"
   mv -T -- "$tmp" "$metadata"
 fi
-echo "Agente instalado en $INSTALL_ROOT ($expected). Backup y salud activos. Actualización automática opt-in."
+echo "Agente instalado en $INSTALL_ROOT ($expected). Copias, muestreo y salud activos. Actualización automática opt-in."

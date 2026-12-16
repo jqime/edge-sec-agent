@@ -8,4 +8,6 @@ Type=oneshot
 User=edgesec
 Group=edgesec
 WorkingDirectory=/opt/edge-sec-agent/app/current
+Environment=SECRETS_PATH=/opt/edge-sec-agent/secrets.env
+Environment=COWRIE_ALERT_STATE_DIR=/opt/edge-sec-agent/data
 ExecStart=/opt/edge-sec-agent/app/current/scripts/cowrie_alert.sh

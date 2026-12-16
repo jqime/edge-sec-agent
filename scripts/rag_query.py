@@ -7,7 +7,7 @@ ollama. Usa Ollama (modelo de embeddings + LLM) en lugar de PyTorch para no
 comprometer la RAM de la Orange Pi (0 swap).
 
 Uso:
-    rag_query.py ingest            # (re)indexa cowrie.json en la BD vectorial
+    rag_query.py ingest            # añade eventos de cowrie.json en la BD vectorial
     rag_query.py ask "pregunta"    # recupera eventos y pregunta al LLM
     rag_query.py stats             # nº de eventos indexados
 
@@ -66,13 +66,18 @@ def connect_db() -> sqlite3.Connection:
     return db
 
 
-def recreate_schema(db: sqlite3.Connection) -> None:
-    db.execute("DROP TABLE IF EXISTS events")
-    db.execute(
+def ensure_schema(db: sqlite3.Connection) -> None:
+    schema = (
         "CREATE VIRTUAL TABLE events USING vec0("
         "embedding float[768], "
         "+eventid text, +src_ip text, +ts text, +content text)"
     )
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    row = db.execute("SELECT sql FROM sqlite_master WHERE name='events'").fetchone()
+    if version not in (0, _INDEX_VERSION) or (row and row[0] != schema):
+        raise ValueError("Índice incompatible. Conserva la base y selecciona otro RAG_DB.")
+    if not row:
+        db.execute(schema)
 
 
 def read_events(path: str) -> list[dict]:
@@ -124,12 +129,13 @@ def cmd_ingest(_args: argparse.Namespace) -> None:
     db = connect_db()
     try:
         db.execute("BEGIN IMMEDIATE")
-        recreate_schema(db)
+        ensure_schema(db)
+        # Match the bounded input against legacy rows without rebuilding vectors.
+        pending = {event_to_text(event): event for event in events}
+        for (content,) in db.execute("SELECT content FROM events"):
+            pending.pop(content, None)
         indexed = 0
-        for event in events:
-            text = event_to_text(event)
-            if not text.strip():
-                continue
+        for text, event in pending.items():
             vector = embed(text)
             db.execute(
                 "INSERT INTO events(embedding, eventid, src_ip, ts, content) VALUES (?, ?, ?, ?, ?)",
@@ -227,7 +233,7 @@ def cmd_ask(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="RAG ligero sobre logs de Cowrie")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("ingest", help="(re)indexa el log en la BD vectorial")
+    sub.add_parser("ingest", help="añade eventos nuevos sin reemplazar el índice")
     sub.add_parser("stats", help="muestra el nº de eventos indexados")
     ask = sub.add_parser("ask", help="pregunta al LLM sobre los eventos")
     ask.add_argument("question", help="pregunta en lenguaje natural")
