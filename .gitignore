@@ -56,3 +56,5 @@ data/cowrie_alert.lock
 
 # Persistent advisory lock used by local development
 data/.edge-maintenance.lock
+
+data/cowrie_alert.inode

@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.1]
+
+- Add optional, time-limited aggregate Dropbear metrics and expose the SSH data source.
+- Report current bans and distinguish unavailable Fail2Ban data with JSON null and Prometheus NaN.
+- Retry rejected Cowrie notifications, detect rotated files and preserve partial lines.
+- Exercise offline restore with synthetic reports, SQLite and real Gunicorn workers.
+
 ## [1.4.0]
 
 - Record samples every 15 minutes on native installs without writing reports.

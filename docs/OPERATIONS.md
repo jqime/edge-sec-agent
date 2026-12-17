@@ -103,6 +103,34 @@ Comprueba `fail2ban-client get dropbear journalmatch` y una nueva sesión SSH.
 Para revertir, retira solo la plantilla añadida en `/etc/fail2ban/jail.d/`,
 valida y recarga Fail2Ban. El instalador no activa esta opción.
 
+### Resumen de autenticación en DietPi
+
+Con Dropbear y su jail activos, la unidad opcional publica solo dos recuentos
+y la hora monotónica en `/run/edge-sec-auth/summary.json`. Usa un ejecutable
+administrado por root fuera del checkout. Instala desde un árbol de confianza
+tras comparar las unidades con cualquier personalización existente.
+
+```bash
+sudo install -d -m 755 /usr/local/libexec/edge-sec-agent
+sudo install -m 644 scripts/dropbear_summary.py /usr/local/libexec/edge-sec-agent/
+sudo systemd-analyze verify deploy/fail2ban/edge-sec-auth.{service,timer}
+sudo cp -n deploy/fail2ban/edge-sec-auth.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now edge-sec-auth.timer
+sudo systemctl start edge-sec-auth.service
+systemctl show edge-sec-auth.service -p Result -p ExecMainExitTimestamp
+curl -fsS http://127.0.0.1:5000/api/metrics
+```
+
+Comprueba `ssh_source` y la marca del resumen. Se actualiza cada dos minutos
+y caduca a los cinco. Cuenta intentos de contraseña fallidos y usuarios
+inexistentes entre hasta 1.000 líneas recientes de Dropbear de los últimos
+15 minutos de este arranque. Los intervalos se solapan. El segundo contador
+es el número de IP bloqueadas actualmente en la jail. El usuario web conserva
+sus permisos originales. Al actualizar, revisa por separado la copia del script
+y las unidades. Para suspender el resumen, usa
+`systemctl disable --now edge-sec-auth.timer` y deja que caduque la muestra.
+
 ## Copia puntual
 
 En el layout estándar, arranca la tarea y comprueba su resultado y el directorio
