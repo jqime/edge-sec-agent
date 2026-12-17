@@ -39,7 +39,6 @@ def _clean_env(monkeypatch):
     yield
 
 
-
 from src import agent
 
 
@@ -48,7 +47,9 @@ def test_open_ports_falls_back_to_ipv4_and_ipv6_listeners():
     ipv6 = "header\n0: 00000000000000000000000000000000:01BB 0:0000 0A\n"
     with (
         patch("subprocess.run", side_effect=subprocess.CalledProcessError(127, "missing")),
-        patch("builtins.open", side_effect=[mock_open(read_data=value)() for value in (ipv4, ipv6)]),
+        patch(
+            "builtins.open", side_effect=[mock_open(read_data=value)() for value in (ipv4, ipv6)]
+        ),
     ):
         assert agent._listener_ports() == (["22", "443"], ["22", "443"])
 

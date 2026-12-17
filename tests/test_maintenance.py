@@ -38,7 +38,10 @@ def pause_restore(backup, data, reports, pipe):
             pipe.recv()
         original_copy(source, target)
 
-    with patch.object(fcntl, "flock", observe_lock), patch.object(restore_state, "copy_database", pause):
+    with (
+        patch.object(fcntl, "flock", observe_lock),
+        patch.object(restore_state, "copy_database", pause),
+    ):
         restore_state.restore(backup, data, reports)
 
 
@@ -87,8 +90,10 @@ def test_restore_excludes_clients_across_activation(tmp_path, monkeypatch, inter
         with sqlite3.connect(state / "previous.db") as db:
             assert db.execute("select value from marker").fetchall() == [(1,), (99,)]
         for cmd in [
-            ["bash", "mcp_tools/show_history"], ["bash", "mcp_tools/custom-report", "daily"],
-            ["bash", "mcp_tools/backup"], ["scripts/backup_state.sh"],
+            ["bash", "mcp_tools/show_history"],
+            ["bash", "mcp_tools/custom-report", "daily"],
+            ["bash", "mcp_tools/backup"],
+            ["scripts/backup_state.sh"],
             [sys.executable, "-m", "src.agent", "--security", "--json"],
         ]:
             result = run(*cmd)
@@ -111,7 +116,10 @@ def test_restore_excludes_clients_across_activation(tmp_path, monkeypatch, inter
             work = Path(journal["report_work"])
             reports.rename(work / "interrupted")
             (work / "previous").rename(reports)
-            with sqlite3.connect(state / "previous.db") as previous, sqlite3.connect(data / "history.db") as active:
+            with (
+                sqlite3.connect(state / "previous.db") as previous,
+                sqlite3.connect(data / "history.db") as active,
+            ):
                 assert previous.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                 previous.backup(active)
             state.rename(tmp_path / "recovery-evidence")
@@ -167,9 +175,12 @@ def test_restore_busy_times_out_before_checksums(tmp_path):
     with lock_file(data).open("rb") as file:
         fcntl.flock(file, fcntl.LOCK_SH)
         result = subprocess.run(
-            ["scripts/restore_state.sh", str(tmp_path / "missing")], cwd=ROOT,
-            env={**os.environ, "EDGE_DATA_DIR": str(data)}, timeout=10,
-            capture_output=True, check=False,
+            ["scripts/restore_state.sh", str(tmp_path / "missing")],
+            cwd=ROOT,
+            env={**os.environ, "EDGE_DATA_DIR": str(data)},
+            timeout=10,
+            capture_output=True,
+            check=False,
         )
     assert result.returncode and b"estado ocupado" in result.stderr
     assert not (data / ".edge-restore").exists()

@@ -49,8 +49,8 @@ resta ocho puntos hasta un máximo de 40, salvo que figure en
 también en todas las interfaces sigue contando. La lista identifica números
 de puerto, sin comprobar qué proceso los ocupa. El firewall y la red
 determinan la exposición real. En `/api/metrics`, `ssh_logs_readable` indica
-si existe al menos un archivo de autenticación legible. La API no consulta
-el journal de Dropbear. Compara los valores anteriores a 1.4 con cautela.
+si existe al menos un archivo de autenticación legible. La API puede usar un [resumen de Dropbear](OPERATIONS.md#resumen-de-autenticación-en-dietpi)
+sin acceder al journal. El campo `ssh_source` distingue el resumen, los archivos y la ausencia de cobertura. Compara los valores anteriores a 1.4 con cautela.
 
 En [sec_web.py](../src/sec_web.py), cada worker conserva su propia caché y sus
 contadores. Al alternar entre workers, dos lecturas consecutivas de un contador

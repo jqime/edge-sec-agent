@@ -30,13 +30,14 @@ from flask import Flask, Response, g, jsonify, request
 
 from src.agent import (
     _compute_score,
-    _count_ssh_failures,
     _get_ram_usage_percent,
     _get_temperature_c,
     _listener_ports,
     _ssh_logs_readable,
+    _ssh_sample,
     _unexpected_ports,
 )
+from src.auth_summary import dropbear_summary
 from src.database import DB_PATH, get_latest
 from src.maintenance import MaintenanceError, shared
 
@@ -100,11 +101,12 @@ def _get_uptime_seconds() -> float:
         return 0.0
 
 
-def _get_fail2ban_banned_ips() -> int:
-    """
-    Consulta a fail2ban-client el total de IPs baneadas en la jail sshd.
-    Devuelve 0 si fail2ban no está disponible.
-    """
+def _get_fail2ban_banned_ips() -> int | None:
+    summary = dropbear_summary()
+    if summary is not None:
+        return summary[1]
+    if Path("/run/edge-sec-auth").exists():
+        return None  # Do not silently substitute the sshd jail for stale Dropbear data.
     try:
         result = subprocess.run(
             ["fail2ban-client", "status", "sshd"],
@@ -113,17 +115,12 @@ def _get_fail2ban_banned_ips() -> int:
             timeout=5,
             check=True,
         )
-        match = re.search(r"Total banned:\s*(\d+)", result.stdout)
+        match = re.search(r"Currently banned:\s*(\d+)", result.stdout)
         if match:
-            return int(match.group(1))
-    except (
-        FileNotFoundError,
-        subprocess.TimeoutExpired,
-        subprocess.CalledProcessError,
-        OSError,
-    ) as exc:
+            return int(match[1])
+    except (subprocess.SubprocessError, OSError) as exc:
         logger.debug("fail2ban-client no disponible: %s", exc)
-    return 0
+    return None
 
 
 def _get_cpu_temp() -> float | None:
@@ -178,7 +175,9 @@ def _check_sqlite() -> dict[str, Any]:
         db_path = Path(os.environ.get("EDGE_DB_PATH", DB_PATH)).resolve()
         started = time.monotonic()
         try:
-            with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
+            with closing(
+                sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=2)
+            ) as conn:
                 check = conn.execute("PRAGMA quick_check;").fetchone()
             ok = bool(check and str(check[0]).lower() == "ok")
             return {
@@ -223,7 +222,7 @@ def _last_update_info() -> dict[str, Any]:
 def _get_live_security_score() -> int | None:
     """Calcula el score actual sin depender de una fila SQLite reciente."""
     try:
-        ssh = _count_ssh_failures()
+        ssh, _ = _ssh_sample()
         _, external = _listener_ports()
         temp = _get_temperature_c()
         ram = _get_ram_usage_percent()
@@ -420,9 +419,9 @@ def prometheus_metrics() -> Response:
         "# HELP edge_sec_security_score Security score 0-100",
         "# TYPE edge_sec_security_score gauge",
         f"edge_sec_security_score {score}",
-        "# HELP edge_sec_fail2ban_banned_ips Total banned IPs by Fail2Ban",
+        "# HELP edge_sec_fail2ban_banned_ips Current IP bans in the monitored SSH jail",
         "# TYPE edge_sec_fail2ban_banned_ips gauge",
-        f"edge_sec_fail2ban_banned_ips {banned}",
+        f"edge_sec_fail2ban_banned_ips {banned if banned is not None else 'NaN'}",
         "# HELP edge_sec_uptime_seconds API process uptime in seconds",
         "# TYPE edge_sec_uptime_seconds gauge",
         f"edge_sec_uptime_seconds {uptime_seconds}",
@@ -447,12 +446,14 @@ def prometheus_metrics() -> Response:
     ]
     db_path = Path(os.environ.get("EDGE_DB_PATH", DB_PATH))
     try:
-        lines.extend((
-            "# TYPE edge_sec_data_disk_available_bytes gauge",
-            f"edge_sec_data_disk_available_bytes {shutil.disk_usage(db_path.parent).free}",
-            "# TYPE edge_sec_sqlite_database_bytes gauge",
-            f"edge_sec_sqlite_database_bytes {db_path.stat().st_size}",
-        ))
+        lines.extend(
+            (
+                "# TYPE edge_sec_data_disk_available_bytes gauge",
+                f"edge_sec_data_disk_available_bytes {shutil.disk_usage(db_path.parent).free}",
+                "# TYPE edge_sec_sqlite_database_bytes gauge",
+                f"edge_sec_sqlite_database_bytes {db_path.stat().st_size}",
+            )
+        )
     except OSError as exc:
         logger.debug("No se pudieron leer métricas de almacenamiento: %s", exc)
 
@@ -466,7 +467,7 @@ def api_metrics() -> tuple[Response, int]:
     de agent.py (sin lanzar subprocesos).
     """
     try:
-        ssh = _count_ssh_failures()
+        ssh, source = _ssh_sample()
         ports, external = _listener_ports()
         temp = _get_temperature_c()
         ram = _get_ram_usage_percent()
@@ -477,6 +478,7 @@ def api_metrics() -> tuple[Response, int]:
                 "ssh_failures": ssh,
                 "open_ports": ports,
                 "unexpected_tcp_ports": _unexpected_ports(external),
+                "ssh_source": source,
                 "ssh_logs_readable": _ssh_logs_readable(),
                 "temp_c": temp,
                 "ram_percent": ram,

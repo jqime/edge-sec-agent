@@ -1,0 +1,19 @@
+[Unit]
+Description=Publish aggregate Dropbear and Fail2Ban counters for Edge Security Agent
+After=fail2ban.service dropbear.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/edge-sec-agent/dropbear_summary.py
+Environment=LC_ALL=C
+RuntimeDirectory=edge-sec-auth
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=20
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=

@@ -171,7 +171,7 @@ class TestMetrics:
 
 
 class TestApiMetrics:
-    @patch("src.sec_web._count_ssh_failures", return_value=5)
+    @patch("src.sec_web._ssh_sample", return_value=(5, "files"))
     @patch("src.sec_web._listener_ports", return_value=(["8080"], ["8080"]))
     @patch("src.sec_web._get_temperature_c", return_value=55.0)
     @patch("src.sec_web._get_ram_usage_percent", return_value=70.0)
@@ -383,12 +383,15 @@ def test_metrics_and_health_reuse_security_sample(client):
         banned.assert_called_once()
 
 
-@pytest.mark.parametrize(("route", "body"), [
-    ("/ask", ["invalid"]),
-    ("/ask", {"pregunta": 3}),
-    ("/v1/chat/completions", {"messages": [3]}),
-    ("/v1/chat/completions", {"messages": [{"role": "user", "content": ["x"]}]}),
-])
+@pytest.mark.parametrize(
+    ("route", "body"),
+    [
+        ("/ask", ["invalid"]),
+        ("/ask", {"pregunta": 3}),
+        ("/v1/chat/completions", {"messages": [3]}),
+        ("/v1/chat/completions", {"messages": [{"role": "user", "content": ["x"]}]}),
+    ],
+)
 def test_invalid_report_shape_rejected_before_agent(client, route, body):
     with patch("src.sec_web.subprocess.run") as run:
         assert client.post(route, json=body).status_code == 400

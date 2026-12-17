@@ -74,14 +74,23 @@ de entorno de Gunicorn.
 | `COWRIE_ALERT_STATE_DIR` | Por defecto `data/` dentro del checkout. Usa un directorio persistente donde `edgesec` pueda guardar posición de lectura, orígenes y bloqueo. |
 | `COWRIE_ALERT_SUPPRESS` | Suprime avisos repetidos de una misma IP durante 300 segundos por defecto. |
 
-Se reinicia la lectura si el archivo es más corto que el desplazamiento guardado.
-La rotación a un archivo mayor puede pasar inadvertida. La posición se actualiza
-antes del envío. Una tarea exitosa no garantiza la entrega del aviso.
-Verifica la recepción con un evento de prueba autorizado.
+El lector guarda la posición al completar el lote y registra cada origen tras
+recibir una respuesta positiva de Telegram. Procesa hasta 1.000 líneas y cinco
+avisos por ejecución. Espera al salto de línea final, detecta cambios de inode
+y vuelve al inicio si el archivo se acorta. La primera ejecución conserva la
+posición anterior. Si falla un envío, la siguiente ejecución reintenta el lote.
+Puede haber duplicados tras una respuesta perdida. Una rotación puede dejar
+eventos pendientes en el archivo antiguo.
 
 Los avisos pueden enviar IP, usuario, identificador de sesión o comando a un
-servicio externo. Revisa la privacidad de los argumentos de los procesos y
-mantén desactivado `COWRIE_ALERT_DEBUG` para evitar registrar respuestas.
+servicio externo. Para una prueba autorizada, el siguiente comando envía un único
+mensaje fijo sin datos del equipo, sin avanzar la posición de Cowrie. Una
+aceptación de la API de Telegram no confirma la lectura del destinatario.
+
+```bash
+sudo -u edgesec env SECRETS_PATH=/opt/edge-sec-agent/secrets.env \
+  /opt/edge-sec-agent/app/current/scripts/cowrie_alert.sh --test-delivery
+```
 
 ## Evidencia histórica
 

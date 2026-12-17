@@ -1,4 +1,5 @@
 """Linux advisory maintenance gate for one edge state directory."""
+
 import fcntl
 import os
 import stat

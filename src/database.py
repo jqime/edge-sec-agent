@@ -35,7 +35,11 @@ def _get_conn() -> sqlite3.Connection:
                 break
             except sqlite3.OperationalError as exc:
                 code = getattr(exc, "sqlite_errorcode", None)
-                busy = str(exc) == "database is locked" if code is None else (code & 0xFF) == sqlite3.SQLITE_BUSY
+                busy = (
+                    str(exc) == "database is locked"
+                    if code is None
+                    else (code & 0xFF) == sqlite3.SQLITE_BUSY
+                )
                 if not busy or time.monotonic() >= deadline:
                     raise
                 time.sleep(0.05)

@@ -1,4 +1,5 @@
 """Regression cases for the public installer entry points, using no system state."""
+
 import os
 import subprocess
 from pathlib import Path
@@ -14,9 +15,20 @@ def test_preview_preserves_absent_install_root(tmp_path, entry):
     # must leave an absent target absent and keep the input checkout untouched.
     target = tmp_path / "missing" / "target"
     proc = subprocess.run(
-        [str(ROOT / entry), "--dry-run", "--repo-url", str(ROOT),
-         "--channel", "HEAD", "--install-root", str(target)],
-        env={"PATH": os.defpath, "HOME": str(tmp_path)}, capture_output=True, text=True, check=False,
+        [
+            str(ROOT / entry),
+            "--dry-run",
+            "--repo-url",
+            str(ROOT),
+            "--channel",
+            "HEAD",
+            "--install-root",
+            str(target),
+        ],
+        env={"PATH": os.defpath, "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert proc.returncode != 0  # HEAD is not an installable release branch/tag.
     assert not target.parent.exists()
@@ -35,9 +47,20 @@ def test_preview_rejects_unsupported_host_without_creating_target(tmp_path):
     git.chmod(0o755)
     target = tmp_path / "target"
     proc = subprocess.run(
-        [str(ROOT / "scripts/bootstrap_debian_arm64.sh"), "--dry-run",
-         "--repo-url", str(ROOT), "--channel", "stable", "--install-root", str(target)],
-        env={"PATH": f"{tools}:{os.defpath}", "HOME": str(tmp_path)}, capture_output=True, text=True, check=False,
+        [
+            str(ROOT / "scripts/bootstrap_debian_arm64.sh"),
+            "--dry-run",
+            "--repo-url",
+            str(ROOT),
+            "--channel",
+            "stable",
+            "--install-root",
+            str(target),
+        ],
+        env={"PATH": f"{tools}:{os.defpath}", "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert proc.returncode != 0 and "ARM64" in proc.stderr
     assert not target.exists()
@@ -49,9 +72,15 @@ def test_optional_telegram_requires_config_without_consuming_events(tmp_path):
     state = tmp_path / "state"
     result = subprocess.run(
         [ROOT / "scripts/cowrie_alert.sh"],
-        env={"PATH": os.defpath, "COWRIE_LOG": str(log), "COWRIE_ALERT_STATE_DIR": str(state),
-             "SECRETS_PATH": str(tmp_path / "absent.env")},
-        capture_output=True, text=True, check=False,
+        env={
+            "PATH": os.defpath,
+            "COWRIE_LOG": str(log),
+            "COWRIE_ALERT_STATE_DIR": str(state),
+            "SECRETS_PATH": str(tmp_path / "absent.env"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 78
     assert "TELEGRAM_CHAT_ID" in result.stderr
@@ -61,7 +90,10 @@ def test_optional_telegram_requires_config_without_consuming_events(tmp_path):
 def test_nginx_rejects_missing_basic_auth_before_provisioning(tmp_path):
     result = subprocess.run(
         ["/bin/sh", ROOT / "docker/entrypoint.sh"],
-        env={"PATH": str(tmp_path)}, capture_output=True, text=True, check=False,
+        env={"PATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 78
     assert "BASIC_AUTH_PASS" in result.stderr
