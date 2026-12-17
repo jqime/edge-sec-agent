@@ -309,12 +309,16 @@ def test_bad_reports_archive_preserves_database_and_reports(tmp_path):
             db.execute("insert into marker values (?)", (value,))
     (reports / "original").write_text("keep")
     (backup / "reports.tar.gz").write_bytes(b"invalid archive")
-    (backup / "SHA256SUMS").write_text("".join(
-        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in backup.iterdir()
-    ))
+    (backup / "SHA256SUMS").write_text(
+        "".join(
+            f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in backup.iterdir()
+        )
+    )
     result = subprocess.run(
         [str(_repo_root() / "scripts/restore_state.sh"), str(backup)],
-        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)}, capture_output=True, check=False,
+        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)},
+        capture_output=True,
+        check=False,
     )
     assert result.returncode and b"Restore completado" not in result.stdout
     with sqlite3.connect(data / "history.db") as db:
@@ -322,10 +326,18 @@ def test_bad_reports_archive_preserves_database_and_reports(tmp_path):
     assert (reports / "original").read_text() == "keep"
 
 
-@pytest.mark.parametrize("failure", [
-    "save_previous_db", "stage_reports", "move_previous", "activate_reports",
-    "activate_db", "rollback_reports", "interrupt",
-])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "save_previous_db",
+        "stage_reports",
+        "move_previous",
+        "activate_reports",
+        "activate_db",
+        "rollback_reports",
+        "interrupt",
+    ],
+)
 def test_restore_activation_failures(tmp_path, monkeypatch, failure):
     import tarfile
 
@@ -346,9 +358,11 @@ def test_restore_activation_failures(tmp_path, monkeypatch, failure):
 
     import hashlib
 
-    (backup / "SHA256SUMS").write_text("".join(
-        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in backup.iterdir()
-    ))
+    (backup / "SHA256SUMS").write_text(
+        "".join(
+            f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in backup.iterdir()
+        )
+    )
     copy_db = coordinator.copy_database
     rename = Path.rename
     run = subprocess.run
@@ -364,9 +378,14 @@ def test_restore_activation_failures(tmp_path, monkeypatch, failure):
         copy_db(src, dst)
 
     def fail_rename(src, dst):
-        if (failure == "move_previous" and dst.name == "previous"
-                or failure == "activate_reports" and src.name == "new"
-                or failure == "rollback_reports" and src.name == "previous"):
+        if (
+            failure == "move_previous"
+            and dst.name == "previous"
+            or failure == "activate_reports"
+            and src.name == "new"
+            or failure == "rollback_reports"
+            and src.name == "previous"
+        ):
             raise OSError(failure)
         return rename(src, dst)
 
@@ -407,7 +426,9 @@ def test_restore_rejects_unlisted_component(tmp_path):
     (backup / "reports.tar.gz").write_bytes(b"unlisted")
     result = subprocess.run(
         [str(_repo_root() / "scripts/restore_state.sh"), str(backup)],
-        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)}, capture_output=True, check=False,
+        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)},
+        capture_output=True,
+        check=False,
     )
     assert result.returncode and b"sin checksum" in result.stderr
     assert b"Restore completado" not in result.stdout
@@ -423,16 +444,26 @@ def test_bad_checksum_preserves_both_active_components(tmp_path):
         db.execute("CREATE TABLE sample(value)")
         db.execute("INSERT INTO sample VALUES (7)")
     (reports / "sample").write_text("snapshot")
-    env = {**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path),
-           "EDGE_DATA_DIR": str(data), "EDGE_REPORTS_DIR": str(reports), "LC_ALL": "C"}
+    env = {
+        **os.environ,
+        "EDGE_INSTALL_ROOT": str(tmp_path),
+        "EDGE_DATA_DIR": str(data),
+        "EDGE_REPORTS_DIR": str(reports),
+        "LC_ALL": "C",
+    }
     saved = subprocess.check_output([_repo_root() / "scripts/backup_state.sh"], env=env, text=True)
     backup = Path(saved.strip())
     (backup / "reports.tar.gz").write_bytes(b"damaged after backup")
     with sqlite3.connect(data / "history.db") as db:
         db.execute("UPDATE sample SET value=9")
     (reports / "sample").write_text("current")
-    proc = subprocess.run([_repo_root() / "scripts/restore_state.sh", backup],
-                          env=env, capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        [_repo_root() / "scripts/restore_state.sh", backup],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert proc.returncode != 0 and "Restore completado" not in proc.stdout
     assert "reports.tar.gz: FAILED" in proc.stdout
     with sqlite3.connect(data / "history.db") as db:

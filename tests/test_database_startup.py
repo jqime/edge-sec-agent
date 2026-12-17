@@ -1,4 +1,5 @@
 """Simulate simultaneous first imports while another connection has SQLite busy."""
+
 import multiprocessing
 import os
 import sqlite3

@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Edge Security Agent API
   description: API del nodo. El proxy Nginx de referencia exige Basic Auth sobre HTTPS. Las llamadas directas al backend de loopback omiten el proxy.
-  version: 1.4.0
+  version: 1.4.1
 paths:
   /:
     get:
@@ -93,6 +93,9 @@ paths:
                     type: integer
                   ssh_failures:
                     type: integer
+                  ssh_source:
+                    type: string
+                    enum: [dropbear_journal_15m, files, unavailable]
                   ssh_logs_readable:
                     type: boolean
                   unexpected_tcp_ports:

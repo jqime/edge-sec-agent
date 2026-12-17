@@ -131,7 +131,10 @@ The score combines security signals and resource pressure. Check
 `unexpected_tcp_ports` and `ssh_logs_readable` on `/api/metrics`. Loopback-only
 listeners are excluded. Set `EDGE_EXPECTED_TCP_PORTS` to a comma-separated
 list of reviewed services. A bind alone cannot establish remote reachability.
-Missing or unreadable logs can yield zero SSH failures.
+Check `ssh_source` before interpreting a zero count. The optional
+[Dropbear collector](docs/OPERATIONS.md#resumen-de-autenticación-en-dietpi)
+publishes aggregate counters without granting the API access to the journal.
+`ssh_logs_readable` refers only to the fallback log files.
 
 The [API reference](docs/api_spec.yaml) also covers the dashboard, Cowrie summary,
 model listing and report requests. `GET /v1/models` advertises `sec-agent`.

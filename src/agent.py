@@ -22,6 +22,7 @@ _project_root = os.path.dirname(os.path.dirname(__file__))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
+from src.auth_summary import dropbear_summary
 from src.maintenance import MaintenanceError, shared
 
 try:
@@ -123,12 +124,25 @@ def _count_ssh_failures() -> int:
         try:
             with open(p, "r", errors="ignore") as f:
                 for line in f:
-                    if ("Failed password" in line or "authentication failure" in line.lower()
-                            or "Bad password attempt" in line or "Bad PAM password attempt" in line):
+                    if (
+                        "Failed password" in line
+                        or "authentication failure" in line.lower()
+                        or "Bad password attempt" in line
+                        or "Bad PAM password attempt" in line
+                    ):
                         total += 1
         except (OSError, UnicodeDecodeError) as exc:
             logger.warning("No se pudo leer %s: %s", p, exc)
     return total
+
+
+def _ssh_sample() -> tuple[int, str]:
+    summary = dropbear_summary()
+    if summary is not None:
+        return summary[0], "dropbear_journal_15m"
+    if _ssh_logs_readable():
+        return _count_ssh_failures(), "files"
+    return 0, "unavailable"
 
 
 def _listener_ports() -> tuple[list[str], list[str]]:
@@ -174,7 +188,7 @@ def _listener_ports() -> tuple[list[str], list[str]]:
                         if len(fields) >= 4 and fields[3] == "0A":
                             addr, raw_port = fields[1].split(":")
                             packed = b"".join(
-                                int(addr[i:i+8], 16).to_bytes(4, sys.byteorder)
+                                int(addr[i : i + 8], 16).to_bytes(4, sys.byteorder)
                                 for i in range(0, len(addr), 8)
                             )
                             record(str(ipaddress.ip_address(packed)), str(int(raw_port, 16)))
@@ -364,7 +378,7 @@ def save_report(text: str) -> str:
 @shared()
 def cmd_html() -> str:
     """Genera y guarda un informe HTML con gráfico de 7 días."""
-    ssh = _count_ssh_failures()
+    ssh, _ = _ssh_sample()
     ports, external = _listener_ports()
     temp = _get_temperature_c()
     ram = _get_ram_usage_percent()
@@ -384,7 +398,7 @@ def cmd_security(json_output: bool = False) -> dict[str, Any]:
     calcula score, persiste en BD y opcionalmente imprime JSON.
     """
     try:
-        ssh = _count_ssh_failures()
+        ssh, source = _ssh_sample()
         ports, external = _listener_ports()
         temp = _get_temperature_c()
         ram = _get_ram_usage_percent()
@@ -404,6 +418,7 @@ def cmd_security(json_output: bool = False) -> dict[str, Any]:
                 "ssh_failures": ssh,
                 "open_ports": ports,
                 "unexpected_tcp_ports": _unexpected_ports(external),
+                "ssh_source": source,
                 "ssh_logs_readable": _ssh_logs_readable(),
                 "temp_c": temp,
                 "ram_percent": ram,
