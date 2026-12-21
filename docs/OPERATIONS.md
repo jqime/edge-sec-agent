@@ -5,6 +5,23 @@ Las rutas y frecuencias siguientes describen sus valores de referencia.
 Comprueba las unidades instaladas, los ajustes locales y el último resultado
 antes de sacar conclusiones sobre un equipo concreto.
 
+## Integridad de la instalación
+
+Aplicable a la rama de desarrollo tras promoción. Antes de ejecutar cualquier script privilegiado, usa una copia nueva en un directorio exclusivo de root, verifica el remoto, el SHA aprobado y la integridad del checkout desde esa copia. Revisa con `namei -l` los padres de la instalación, del verificador, del origen local si existe y de las unidades. Comprueba ACL y permisos efectivos. Usa Python del sistema.
+
+```bash
+sudo /usr/bin/python3 -I /usr/local/libexec/edge-verify.py /opt/edge-sec-agent
+```
+
+En una instalación anterior sin verificador usa `scripts/verify_install.py` desde la copia nueva verificada. Si falla, detén la intervención y prepara una ventana. No ejecutes el actualizador heredado ni confíes en safe.directory. El verificador revisa padres, app, Git, venv y config, admite enlaces de Python del entorno y el cambio de entorno del actualizador. Las unidades root lo llaman antes de sus scripts. Mantén también las unidades, EnvironmentFile, drop-ins y el propio verificador en ubicaciones de confianza. No confíes en el preflight para sanear un entorno ya comprometido.
+
+1. Ensaya primero en un nodo aislado. En la ventana autorizada, pausa timers, escritores y servicios, conserva unidades y configuración, y captura SQLite e informes con herramientas verificadas. Guarda el original fuera de la ruta activa junto con sus permisos y comprueba la copia fuera del dispositivo.
+2. Instala desde el clon de root en una raíz vacía, con SHA fijado y sin firewall. Archiva antes las unidades antiguas que entren en conflicto. El instalador inicia servicios. Detenlos antes de restaurar. Revisa manualmente cada ajuste y excluye código, .git, hooks y venv antiguos.
+3. Sigue [recuperación](RECOVERY_RUNBOOK.md). Comprueba propietario del usuario de servicio, directorios de datos, informes y logs 0700, SQLite y ficheros privados 0600, backups root 0700. Verifica WAL y SHM al abrir la base. Comprueba lectura y escritura con la identidad real y denegación de escritura en app, config y backups. Reactiva por etapas y contrasta recuentos, sondas, muestreo y copia.
+4. Si falla, para el candidato y conserva su estado. Recupera la revisión anterior desde fuente verificada con la copia previa en una raíz limpia. Mantén desactivadas las tareas privilegiadas inseguras. No recuperes permisos inseguros ni mezcles escrituras nuevas con el historial anterior.
+
+Los TXT/HTML se conservan hasta que el operador los archive. Cada copia comprime todo reports, por lo que su coste crece con el volumen acumulado. Mide con `du -sh` y la duración de la unidad. La poda de filas a 30 días y la rotación de copias son independientes.
+
 ## Directorios y permisos
 
 | Bajo `/opt/edge-sec-agent/` | Uso |
@@ -165,8 +182,8 @@ Desde Bash, con las rutas estándar y un checkout de confianza, revisa la revisi
 
 ```bash
 app=/opt/edge-sec-agent/app/current
-sudo git -c safe.directory="$app" -C "$app" rev-parse HEAD
-sudo git -c safe.directory="$app" -C "$app" ls-remote origin refs/heads/stable
+sudo git -C "$app" rev-parse HEAD
+sudo git -C "$app" ls-remote origin refs/heads/stable
 sudo "$app/scripts/update_safe.sh" --channel stable --dry-run
 ```
 
@@ -255,7 +272,7 @@ cadenas gestionadas por Tailscale. Revisa las coincidencias antes de utilizar
 
 ## Integración y promoción
 
-El [workflow](../.github/workflows/ci.yml) responde a push y PR hacia `main`
+El [workflow](../.github/workflows/ci.yml) responde a push y PR hacia `main`, `stable`
 y `chore/reconcile-agent-prompts`, además de lanzamientos manuales.
 Con Python 3.11 en Ubuntu x86_64 y ARM64 ejecuta Ruff, Gitleaks, mypy, pytest,
 compilación y controles de scripts y unidades. La verificación de systemd usa
@@ -264,7 +281,7 @@ el CLI real con datos aislados.
 
 Revisa el resultado del SHA concreto y compara los árboles antes de promover
 `main` a `stable`. Un merge puede cambiar el SHA sin cambiar los archivos.
-Un push a `stable` no dispara por sí solo este workflow. GitHub Actions no
+GitHub Actions no
 instala la revisión en el nodo. Los canales, las etiquetas publicadas y el
 commit en ejecución tienen ciclos distintos.
 

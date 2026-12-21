@@ -1,5 +1,7 @@
 # Recuperación del agente en Debian o DietPi ARM64
 
+Antes de operar como root verifica la [integridad del código](OPERATIONS.md#integridad-de-la-instalación). Usa copias de origen autenticado y destinos preparados con el propietario del servicio. No restaures desde rutas enlazadas. La restauración rechaza enlaces y entradas especiales en el archivo de informes.
+
 Para recuperar datos en un host ya instalado, empieza en el
 [paso 5](#5-restaurar-datos-persistentes). Los primeros cuatro pasos son una
 guía de reconstrucción. Consulta el [alcance ensayado](ARCHITECTURE.md#evidencia-y-límites)
