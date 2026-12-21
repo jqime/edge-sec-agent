@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.2]
+
+- Stage dependencies, test the candidate before switching and probe readiness.
+- Snapshot live WAL databases, verify retention candidates and isolate backups.
+- Return 502/504 for report failures and avoid argument and filename collisions.
+- Bound Cowrie summaries and release RAG writes during inference.
+- Use a 15-minute SSH window and allow explicit trust of Tailscale interface bindings.
+
 ## [1.4.1]
 
 - Add optional, time-limited aggregate Dropbear metrics and expose the SSH data source.

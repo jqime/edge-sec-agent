@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - main
+      - stable
       - chore/reconcile-agent-prompts
   pull_request:
     branches:
       - main
+      - stable
       - chore/reconcile-agent-prompts
   workflow_dispatch:
 
@@ -26,6 +28,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         fetch-depth: 0
+        persist-credentials: false
 
     - name: Configurar Python
       uses: actions/setup-python@v5
@@ -37,6 +40,10 @@ jobs:
         python -m pip install --upgrade pip
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
         if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+
+        pip check
+        pip install sqlite-vec==0.1.9 ollama==0.6.5
+        pip check
 
     - name: Lint con Ruff
       run: ruff check src/ tests/
@@ -50,14 +57,14 @@ jobs:
       run: mypy src/ --ignore-missing-imports
 
     - name: Tests con pytest
-      run: pytest tests/ -v --tb=short
+      run: pytest tests/ -v --tb=short --cov=src --cov-report=term-missing
 
     - name: Validar sintaxis con Compileall
       run: python -m compileall src/
 
     - name: Validar scripts Bash
       run: |
-        for file in scripts/*; do
+        for file in scripts/* mcp_tools/backup install.sh; do
           [ -f "$file" ] || continue
           first_line="$(head -n 1 "$file" || true)"
           if printf '%s' "$first_line" | grep -Eq 'bash|/bin/sh|/usr/bin/env bash|/usr/bin/env sh'; then
@@ -97,3 +104,35 @@ jobs:
     - name: Tests de integración (solo ARM64)
       if: matrix.os == 'ubuntu-24.04-arm'
       run: pytest tests/ -m integration -v --tb=short
+
+    - name: Clean install and repeat on disposable ARM64 runner
+      if: matrix.os == 'ubuntu-24.04-arm'
+      run: |
+        source_dir=$(mktemp -d)
+        git clone --quiet --no-local . "$source_dir/repo"
+        git -C "$source_dir/repo" branch ci-install HEAD
+        sudo chown root:root "$source_dir/repo" "$source_dir/repo/.git"
+        for pass in 1 2; do
+          sudo bash install.sh --repo-url "$source_dir/repo" --channel ci-install --without-firewall
+          sudo systemctl is-active edge-sec-agent
+          sudo -u edgesec test ! -w /opt/edge-sec-agent/backups
+          test "$(sudo stat -c '%U:%a' /opt/edge-sec-agent/backups)" = root:700
+          curl -fsS http://127.0.0.1:5000/readyz
+        done
+        sudo systemctl start edge-sec-agent-backup.service
+        sudo systemctl show edge-sec-agent-update.timer -p UnitFileState --value | grep -Fx disabled
+        # Exercise the actual dependency switch and rollback without a live device.
+        sudo git -C "$source_dir/repo" switch ci-install
+        echo '# CI candidate' | sudo tee -a "$source_dir/repo/requirements.txt"
+        sudo git -C "$source_dir/repo" -c user.name=CI -c user.email=ci@example.invalid commit -am candidate
+        root=/opt/edge-sec-agent
+        app="$root/app/current"
+        old=$(sudo git -C "$app" rev-parse HEAD)
+        if sudo env EDGE_HEALTH_URL=http://127.0.0.1:5000/missing "$app/scripts/update_safe.sh" --channel ci-install; then exit 1; fi
+        test "$(sudo git -C "$app" rev-parse HEAD)" = "$old"
+        test ! -L "$root/app/venv"
+        sudo find "$root/app" -maxdepth 2 -name pyvenv.cfg | grep -F "/env."
+        curl -fsS http://127.0.0.1:5000/readyz
+        sudo "$app/scripts/update_safe.sh" --channel ci-install
+        test -L "$root/app/venv"
+        test "$(sudo git -C "$app" rev-parse HEAD)" = "$(sudo git -C "$source_dir/repo" rev-parse HEAD)"

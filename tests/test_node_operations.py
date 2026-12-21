@@ -96,6 +96,9 @@ def test_incremental_rag_preserves_legacy_rows_and_rolls_back(tmp_path, monkeypa
     log.write_text('{"eventid":"next"}\n{"eventid":"fail"}\n')
 
     def embed(text):
+        probe = sqlite3.connect(tmp_path / "index.db", timeout=0)
+        probe.execute("BEGIN IMMEDIATE")
+        probe.close()
         if "fail" in text:
             raise RuntimeError("offline")
         return [0.2] * 768

@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,10 @@ def test_backup_and_restore_roundtrip(tmp_path: Path):
     env = os.environ.copy()
     env["EDGE_INSTALL_ROOT"] = str(install_root)
 
+    unrelated = backups_dir / "20200101-000000"
+    unrelated.mkdir()
+    (unrelated / "notes").write_text("keep")
+    os.utime(unrelated, (1, 1))
     backup_script = _repo_root() / "scripts/backup_state.sh"
     backup_result = subprocess.run(
         [str(backup_script)], env=env, capture_output=True, text=True, check=False
@@ -59,7 +64,18 @@ def test_backup_and_restore_roundtrip(tmp_path: Path):
     assert backup_result.returncode == 0, backup_result.stderr
     backup_path = Path(backup_result.stdout.strip())
     assert (backup_path / "SHA256SUMS").exists()
+    assert (unrelated / "notes").read_text() == "keep"
+    snapshot = tmp_path / "mcp.db"
+    subprocess.run(["bash", "-ec", 'source scripts/maintenance.sh; edge_snapshot "$1" "$2"',
+                    "test", db_path, snapshot], check=True, cwd=_repo_root())
+    with sqlite3.connect(snapshot) as copy:
+        assert copy.execute("SELECT score FROM metrics").fetchone() == (99,)
 
+    expired = backups_dir / "20200102-000000"
+    backup_path.rename(expired)
+    os.utime(expired, (1, 1))
+    backup_path = Path(subprocess.check_output([backup_script], env=env, text=True).strip())
+    assert not expired.exists() and unrelated.exists()
     con.close()
     db_path.unlink()
     (reports_dir / "report.txt").unlink()
@@ -151,6 +167,8 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
     git("add", ".")
     git("commit", "-m", "original")
     old_sha = git("rev-parse", "HEAD")
+    if failure in ("health", ""):
+        (app / "requirements.txt").write_text("# synthetic change")
     (app / "src" / "new.py").write_text("value = 1\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "updated")
@@ -162,7 +180,7 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
 
     tools = tmp_path / "app/venv/bin"
     tools.mkdir(parents=True)
-    for name in ("ruff", "mypy", "pytest"):
+    for name in ("python", "ruff", "mypy", "pytest"):
         executable(tools / name, '[ "$FAILING_STEP" != "${0##*/}" ]')
     executable(
         tools / "pytest",
@@ -178,12 +196,26 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
     )
     executable(
         tools / "curl",
+        'case "$*" in *"/readyz") ;; *) exit 1 ;; esac\n'
         '[ "$FAILING_STEP" != health ] || [ "$(git rev-parse HEAD)" = "$OLD_SHA" ]',
     )
     executable(tools / "sleep", "exit 0")
+    # Keep the fake service manager outside the environment being switched.
+    mocks = tmp_path / "mocks"
+    mocks.mkdir()
+    for name in ("sleep", "systemctl", "curl"):
+        (tools / name).rename(mocks / name)
+    executable(
+        mocks / "python3",
+        'if [ "$1" = -m ] && [ "$2" = venv ]; then\n'
+        '  cp -r "$TOOLS" "$3/bin" && touch "$3/candidate"\n'
+        'else exec "$REAL_PYTHON" "$@"; fi',
+    )
     env = {
         **os.environ,
-        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "PATH": f"{mocks}{os.pathsep}{os.environ['PATH']}",
+        "TOOLS": str(tools),
+        "REAL_PYTHON": sys.executable,
         "EDGE_INSTALL_ROOT": str(tmp_path),
         "FAILING_STEP": failure,
         "DEPLOYED_DB": str(tmp_path / "data/history.db"),
@@ -196,6 +228,7 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
         [str(script)], cwd=app, env=env, capture_output=True, text=True, check=False
     )
     assert (tmp_path / "backup-head").read_text().strip() == old_sha
+    assert (tools.parent / "candidate").exists() == (not failure)
     assert git("branch", "--show-current") == "stable"
     assert git("rev-parse", "HEAD") == (old_sha if failure else new_sha)
     assert (result.returncode != 0) == bool(failure), result.stderr

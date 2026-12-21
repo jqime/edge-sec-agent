@@ -20,7 +20,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/opt/edge-sec-agent/data /opt/edge-sec-agent/reports /opt/edge-sec-agent/backups /opt/edge-sec-agent/logs
+ReadWritePaths=/opt/edge-sec-agent/data /opt/edge-sec-agent/reports /opt/edge-sec-agent/logs
+InaccessiblePaths=-/opt/edge-sec-agent/backups
 LimitNOFILE=4096
 
 [Install]

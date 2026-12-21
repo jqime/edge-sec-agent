@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Edge Security Agent API
   description: API del nodo. El proxy Nginx de referencia exige Basic Auth sobre HTTPS. Las llamadas directas al backend de loopback omiten el proxy.
-  version: 1.4.1
+  version: 1.4.2
 paths:
   /:
     get:
@@ -187,6 +187,10 @@ paths:
       responses:
         '503':
           description: Acceso a datos bloqueado por mantenimiento.
+        '502':
+          description: Fallo al generar el informe.
+        '504':
+          description: Tiempo de espera agotado.
         '400':
           description: Estructura de petición incompatible.
         '200':
@@ -224,6 +228,10 @@ paths:
       responses:
         '503':
           description: Acceso a datos bloqueado por mantenimiento.
+        '502':
+          description: Fallo al generar el informe.
+        '504':
+          description: Tiempo de espera agotado.
         '400':
           description: Estructura de petición incompatible.
         '200':

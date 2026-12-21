@@ -1,16 +1,30 @@
 #!/bin/bash
+set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$PROJECT_ROOT/scripts/maintenance.sh"
 edge_maintenance_lock || exit 75
 BACKUP_BASE="${EDGE_BACKUP_DIR:-$PROJECT_ROOT/backups}"
-BACKUP_DIR="$BACKUP_BASE/mcp-$(date +%Y%m%d_%H%M%S)"
-mkdir -p "$BACKUP_DIR"
-cp -r /etc/ssh "$BACKUP_DIR/" 2>/dev/null
-cp -r /etc/ufw "$BACKUP_DIR/" 2>/dev/null
-cp /etc/fail2ban/jail.local "$BACKUP_DIR/" 2>/dev/null || true
-cp /etc/fail2ban/jail.d/* "$BACKUP_DIR/" 2>/dev/null || true
-cp "${EDGE_DB_PATH:-${edge_state_dir}/history.db}" "$BACKUP_DIR/" 2>/dev/null || true
-echo "✅ Respaldo completado en $BACKUP_DIR"
-# Opcional: comprimir y limpiar backups antiguos
-tar -czf "$BACKUP_DIR.tar.gz" "$BACKUP_DIR" && rm -rf "$BACKUP_DIR"
-find "$BACKUP_BASE" -name "*.tar.gz" -mtime +7 -delete
+umask 077
+mkdir -p "$BACKUP_BASE"
+BACKUP_DIR=$(mktemp -d "$BACKUP_BASE/mcp-$(date -u +%Y%m%d_%H%M%S).XXXXXXXX")
+trap 'rm -rf -- "$BACKUP_DIR"' EXIT
+db="${EDGE_DB_PATH:-$edge_state_dir/history.db}"
+edge_snapshot "$db" "$BACKUP_DIR/history.db"
+for file in /etc/ssh /etc/ufw /etc/fail2ban/jail.local /etc/fail2ban/jail.d; do
+  if [[ -e "$file" ]]; then cp -a -- "$file" "$BACKUP_DIR/"; fi
+done
+(cd "$BACKUP_DIR" && tar -czf archive.tmp -- *)
+mv -T "$BACKUP_DIR/archive.tmp" "$BACKUP_DIR.tar.gz"
+(
+  cd "$BACKUP_BASE"
+  archive="$(basename "$BACKUP_DIR").tar.gz"
+  sha256sum -- "$archive" > "$archive.sha256"
+  while IFS= read -r -d '' old; do
+    [[ "$old" =~ ^\./mcp-[0-9]{8}_[0-9]{6}\.[a-zA-Z0-9]{8}\.tar\.gz$ ]] || continue
+    [[ -f "$old.sha256" && ! -L "$old.sha256" ]] || continue
+    if [[ "$(sha256sum -- "$(basename "$old")")" == "$(cat "$old.sha256")" ]]; then
+      rm -- "$old" "$old.sha256"
+    fi
+  done < <(find . -maxdepth 1 -type f -name 'mcp-*.tar.gz' -mtime +7 -print0)
+)
+echo "$BACKUP_DIR.tar.gz"

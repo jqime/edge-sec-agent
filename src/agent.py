@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 # Permitir 'from src.xxx' cuando se ejecuta como script directamente
@@ -35,9 +36,6 @@ except MaintenanceError as exc:
 
 logger = logging.getLogger("edge-sec-agent.agent")
 
-MODEL = os.environ.get("EDGE_MODEL", "tinyllama:1.1b")
-MAX_TOKENS = int(os.environ.get("EDGE_MAX_TOKENS", "120"))
-HTTP_TIMEOUT = int(os.environ.get("EDGE_TIMEOUT", "180"))
 REPORTS_DIR = (
     os.environ.get("REPORTS_DIR")
     or os.environ.get("EDGE_REPORTS_DIR")
@@ -58,13 +56,13 @@ if os.path.exists(SECRETS_PATH):
                 if not _line or _line.startswith("#"):
                     continue
                 if "=" not in _line:
-                    logger.warning("Línea inválida ignorada en secrets.env: %s", _line[:40])
+                    logger.warning("Línea inválida ignorada en secrets.env")
                     continue
                 _key, _val = _line.split("=", 1)
                 _key = _key.strip()
                 _val = _val.strip().strip('"').strip("'")
                 if not _key_re.match(_key):
-                    logger.warning("Clave insegura ignorada en secrets.env: %s", _key)
+                    logger.warning("Clave insegura ignorada en secrets.env")
                     continue
                 os.environ.setdefault(_key, _val)
     except OSError as _exc:
@@ -72,11 +70,10 @@ if os.path.exists(SECRETS_PATH):
 
 
 def _run_command(cmd: str, timeout: int = 10) -> str:
-    """Ejecuta un comando shell y devuelve stdout+stderr, o '-' en error."""
+    """Ejecuta un comando y devuelve stdout+stderr, o '-' en error."""
     try:
         r = subprocess.run(
-            cmd,
-            shell=True,
+            cmd.split(),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -88,35 +85,27 @@ def _run_command(cmd: str, timeout: int = 10) -> str:
         return "-"
 
 
-def get_ctx() -> dict[str, str]:
-    """Devuelve un resumen rápido del contexto del sistema (uso externo/MCP)."""
-    temp_raw = _run_command("cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null")
+def _recent_failure(line: str, now: datetime) -> bool:
     try:
-        temp = f"{int(temp_raw) / 1000:.1f}C"
-    except (ValueError, TypeError):
-        temp = "?"
-    ports = _run_command(
-        "ss -tlnp 2>/dev/null | awk 'NR>1{print $4}' "
-        "| rev | cut -d: -f1 | rev | sort -n | uniq | tr '\\n' ' '"
-    )
-    ip = _run_command("hostname -I").split()[0] if _run_command("hostname -I") != "-" else "?"
-    ram = _run_command("free -h | awk '/Mem/{print $3\"/\"$2}'")
-    failed = _run_command("lastb 2>/dev/null | wc -l")
-    return {
-        "ip": ip,
-        "ram": ram,
-        "temp": temp,
-        "ports": ports.strip() or "ninguno",
-        "failed": failed.strip(),
-    }
+        try:
+            stamp = datetime.fromisoformat(line.split()[0].replace("Z", "+00:00"))
+        except ValueError:
+            year = now.astimezone().year
+            stamp = datetime.strptime(f"{year} {line[:15]}", "%Y %b %d %H:%M:%S")
+            if stamp.timestamp() > now.timestamp() + 86400:
+                stamp = stamp.replace(year=year - 1)
+        return 0 <= now.timestamp() - stamp.timestamp() <= 900
+    except (ValueError, OverflowError, OSError):
+        return False
 
 
-def _count_ssh_failures() -> int:
+def _count_ssh_failures(*, recent: bool = False) -> int:
     """
     Cuenta fallos de autenticación SSH leyendo logs del sistema.
     Busca 'Failed password' y 'authentication failure' en auth.log/secure.
     """
     paths = os.environ.get("SSH_LOG_PATHS", "/var/log/auth.log,/var/log/secure").split(",")
+    now = datetime.now(timezone.utc)
     total = 0
     for p in paths:
         if not os.path.exists(p):
@@ -129,7 +118,8 @@ def _count_ssh_failures() -> int:
                         or "authentication failure" in line.lower()
                         or "Bad password attempt" in line
                         or "Bad PAM password attempt" in line
-                    ):
+                        or "Login attempt for nonexistent user " in line
+                    ) and (not recent or _recent_failure(line, now)):
                         total += 1
         except (OSError, UnicodeDecodeError) as exc:
             logger.warning("No se pudo leer %s: %s", p, exc)
@@ -141,7 +131,7 @@ def _ssh_sample() -> tuple[int, str]:
     if summary is not None:
         return summary[0], "dropbear_journal_15m"
     if _ssh_logs_readable():
-        return _count_ssh_failures(), "files"
+        return _count_ssh_failures(recent=True), "files_15m"
     return 0, "unavailable"
 
 
@@ -152,6 +142,8 @@ def _listener_ports() -> tuple[list[str], list[str]]:
 
     def record(address: str, port: str) -> None:
         ports.add(port)
+        if address.rstrip("]").endswith("%tailscale0") and os.getenv("EDGE_TRUST_TAILSCALE_BINDS") == "1":
+            return
         try:
             ip = ipaddress.ip_address(address.strip("[]").split("%")[0])
             if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
@@ -351,28 +343,23 @@ def _generate_html_recommendations(
     return recs
 
 
+def _save_report(text: str, suffix: str) -> str:
+    os.makedirs(REPORTS_DIR, exist_ok=True)
+    prefix = datetime.now(timezone.utc).strftime("security_%Y%m%d-%H%M%S-")
+    with NamedTemporaryFile("w", dir=REPORTS_DIR, prefix=prefix, suffix=suffix,
+                            encoding="utf-8", delete=False) as report:
+        report.write(text)
+    return report.name
+
+
 @shared()
 def save_html_report(html_text: str) -> str:
-    os.makedirs(REPORTS_DIR, exist_ok=True)
-    path = os.path.join(
-        REPORTS_DIR, f"security_{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.html"
-    )
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(html_text)
-    logger.info("Informe HTML guardado: %s", path)
-    return path
+    return _save_report(html_text, ".html")
 
 
 @shared()
 def save_report(text: str) -> str:
-    os.makedirs(REPORTS_DIR, exist_ok=True)
-    path = os.path.join(
-        REPORTS_DIR, f"security_{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.txt"
-    )
-    with open(path, "w") as f:
-        f.write(text)
-    logger.info("Informe TXT guardado: %s", path)
-    return path
+    return _save_report(text, ".txt")
 
 
 @shared()
@@ -452,6 +439,8 @@ def main() -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
     args = sys.argv[1:]
+    if "--" in args:
+        args = args[:args.index("--")]
     if "--html" in args:
         cmd_html()
     elif "--security" in args:

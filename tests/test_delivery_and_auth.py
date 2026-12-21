@@ -99,3 +99,18 @@ def test_large_rotation_and_incomplete_line(tmp_path, monkeypatch):
         out.write("\n")
     assert cowrie_alert.process(log, tmp_path, 300) == 1
     send.assert_called_once()
+
+
+def test_oversized_record_does_not_block_delivery(tmp_path, monkeypatch):
+    log = tmp_path / "events"
+    log.write_bytes(b"x" * (5 * 1024 * 1024))
+    monkeypatch.setattr(cowrie_alert, "send", Mock())
+    assert cowrie_alert.process(log, tmp_path, 300) == 0
+    with log.open("ab") as out:
+        out.write(b'\n[]\n\xff\n{"src_ip":"192.0.2.3","eventid":"cowrie.session.connect"}\n')
+    assert cowrie_alert.process(log, tmp_path, 300) == 1
+    assert cowrie_alert.process(log, tmp_path, 300) == 0
+    monkeypatch.setenv("COWRIE_LOG", str(log))
+    monkeypatch.setattr(sec_web, "_cache", {})
+    summary = sec_web._honeypot_summary()
+    assert summary["truncated"] and summary["events"] == 1

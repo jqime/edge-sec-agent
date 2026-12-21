@@ -6,7 +6,7 @@ APP_DIR="${EDGE_APP_DIR:-$INSTALL_ROOT/app/current}"
 LOCK_FILE="${EDGE_UPDATE_LOCK_FILE:-$INSTALL_ROOT/update.lock}"
 SERVICE_NAME="${EDGE_SERVICE_NAME:-edge-sec-agent}"
 CHANNEL="${EDGE_UPDATE_CHANNEL:-stable}"
-HEALTH_URL="${EDGE_HEALTH_URL:-http://127.0.0.1:5000/v1/global/health}"
+HEALTH_URL="${EDGE_HEALTH_URL:-http://127.0.0.1:5000/readyz}"
 TIMEOUT_SEC="${EDGE_UPDATE_TIMEOUT_SEC:-900}"
 DRY_RUN=0
 git_safe() {
@@ -26,6 +26,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ "$CHANNEL" != -* && "$CHANNEL" != *"@{"* ]] || exit 2
+git check-ref-format "refs/heads/$CHANNEL"
 if [[ "$CHANNEL" == "main" || "$CHANNEL" == "master" ]]; then
   if [[ "${EDGE_ALLOW_MAIN_UPDATE:-0}" != "1" ]]; then
     echo "Actualización de $CHANNEL bloqueada por seguridad. Usa EDGE_ALLOW_MAIN_UPDATE=1 explícitamente." >&2
@@ -85,13 +87,8 @@ if [[ -n "$TARGET_SHA" ]] && ! git_safe merge-base --is-ancestor "$TARGET_SHA" "
 fi
 
 VENV_DIR="$INSTALL_ROOT/app/venv"
-for tool in ruff mypy pytest; do
-  if [[ ! -x "$VENV_DIR/bin/$tool" ]]; then
-    echo "Entorno de validación incompleto: falta $VENV_DIR/bin/$tool" >&2
-    exit 1
-  fi
-done
-
+[[ -x "$VENV_DIR/bin/python" ]] || { echo "Missing Python environment" >&2; exit 1; }
+[[ -z "${EDGE_EXPECTED_SHA:-}" || "$NEW_SHA" == "$EDGE_EXPECTED_SHA" ]] || exit 1
 EDGE_PARENT_SHARED_FD="$edge_lock_fd" "$APP_DIR/scripts/backup_state.sh"
 
 wait_for_health() {
@@ -105,6 +102,13 @@ wait_for_health() {
   return 1
 }
 
+candidate="$VENV_DIR"
+previous=""
+if ! git_safe diff --quiet "$OLD_SHA" "$NEW_SHA" -- requirements.txt requirements-dev.txt; then
+  candidate=$(mktemp -d "$INSTALL_ROOT/app/env.XXXXXXXX")
+  chmod 0755 "$candidate"
+  previous="$candidate.previous"
+fi
 restart_attempted=0
 branch_updated=0
 metadata_tmp=""
@@ -118,6 +122,12 @@ rollback() {
     return
   fi
 
+  if [[ -n "$previous" && ( -e "$previous" || -L "$previous" ) ]]; then
+    if [[ -L "$VENV_DIR" && "$(readlink "$VENV_DIR")" == "$candidate" ]]; then
+      unlink "$VENV_DIR"
+    fi
+    mv -T "$previous" "$VENV_DIR"
+  fi
   echo "Actualización fallida. Restaurando $OLD_SHA..." >&2
   if ! git_safe checkout --detach "$OLD_SHA"; then
     echo "No se pudo restaurar el checkout a $OLD_SHA" >&2
@@ -146,21 +156,32 @@ trap rollback EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-git_safe checkout --detach "$NEW_SHA"
-timeout "$TIMEOUT_SEC" python3 -m compileall "$APP_DIR/src"
-timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/ruff" check "$APP_DIR/src" "$APP_DIR/tests"
-timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/mypy" "$APP_DIR/src" --ignore-missing-imports
-# Importing src.database initializes SQLite during pytest collection.
 (
-  cd -- "$APP_DIR"
+  export PATH="$candidate/bin:$PATH"
   validation=$(mktemp -d)
   trap 'rm -rf -- "$validation"' EXIT
+  git_safe archive "$NEW_SHA" | tar -x -C "$validation"
+  cd -- "$validation"
   unset EDGE_INSTALL_ROOT EDGE_DATA_DIR EDGE_REPORTS_DIR EDGE_BACKUPS_DIR EDGE_APP_DIR
-  unset EDGE_UPDATE_LOCK_FILE EDGE_SERVICE_NAME EDGE_PARENT_SHARED_FD
+  unset EDGE_UPDATE_LOCK_FILE EDGE_SERVICE_NAME EDGE_PARENT_SHARED_FD PYTHONPATH
   export EDGE_DB_PATH="$validation/history.db" REPORTS_DIR="$validation/reports"
   export SECRETS_PATH="$validation/secrets.env" EDGE_SECRETS_PATH="$validation/secrets.env"
-  timeout "$TIMEOUT_SEC" "$VENV_DIR/bin/pytest" "$APP_DIR/tests" -q
+  if [[ "$candidate" != "$VENV_DIR" ]]; then
+    python3 -m venv "$candidate"
+    timeout "$TIMEOUT_SEC" "$candidate/bin/python" -m pip install --only-binary=:all: -r requirements.txt -r requirements-dev.txt
+  fi
+  "$candidate/bin/python" -m pip check
+  "$candidate/bin/python" -m pip install --no-index --dry-run -r requirements.txt -r requirements-dev.txt
+  timeout "$TIMEOUT_SEC" "$candidate/bin/python" -m compileall -q src
+  timeout "$TIMEOUT_SEC" "$candidate/bin/ruff" check src tests
+  timeout "$TIMEOUT_SEC" "$candidate/bin/mypy" src --ignore-missing-imports
+  timeout "$TIMEOUT_SEC" "$candidate/bin/pytest" tests -q
 )
+git_safe checkout --detach "$NEW_SHA"
+if [[ "$candidate" != "$VENV_DIR" ]]; then
+  mv -T "$VENV_DIR" "$previous"
+  ln -s "$candidate" "$VENV_DIR"
+fi
 
 restart_attempted=1
 systemctl restart "$SERVICE_NAME"

@@ -35,7 +35,7 @@ Report requests run the CLI synchronously. A separate timer triggers backups.
 `/metrics` leaves the sample count unchanged. Running `scripts/sec-agent --security`
 adds a row and saves a text report. The native installer enables a
 [15-minute timer](systemd/edge-sec-agent-sample.timer) that records one row per
-run without generating a report. Existing nodes need the [unit migration](docs/OPERATIONS.md#muestreo-y-migración-a-14). On startup the agent
+run without generating a report. Existing nodes need the [unit migration](docs/OPERATIONS.md#muestreo-y-migración-a-14). When inserting a sample the agent
 prunes samples older than 30 days. Report files have a separate lifecycle.
 
 ## Quick start
@@ -181,13 +181,11 @@ credentials and any optional RAG index. Restoring an old database replaces newer
 
 Development merges into `main`. A separate promotion moves reviewed changes to
 `stable`. [GitHub Actions](.github/workflows/ci.yml) runs checks on x86_64 and ARM64.
-A push to `stable` does not trigger the workflow or deploy to a device.
-An operator or the node's opt-in timer initiates an update.
+Both branches run CI on push and pull request. CI does not deploy to devices.
 
-The [updater](scripts/update_safe.sh) backs up the old state, tests the candidate
-in the live checkout, restarts the agent and probes global health by default.
-If validation fails, it attempts to restore the previous checkout. The rollback
-leaves data and dependencies in place. Review the [acceptance probe and timer settings](docs/OPERATIONS.md#actualización-automática-segura-opt-in)
+The updater tests an isolated archive and probes SQLite readiness independently
+of Ollama. Changed requirements trigger a separate virtual environment. On failure
+the updater attempts to restore the previous checkout and Python environment. Review the [acceptance probe and timer settings](docs/OPERATIONS.md#actualización-automática-segura-opt-in)
 before enabling unattended updates.
 
 These instructions describe the `stable` branch. The [v1.3.0 release](https://github.com/jqime/edge-sec-agent/releases/tag/v1.3.0)
