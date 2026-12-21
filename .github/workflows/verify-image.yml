@@ -1,0 +1,25 @@
+name: Verify 1.4.2 Docker image
+on:
+  push:
+    branches: [verify/docker-142]
+permissions:
+  contents: read
+jobs:
+  image:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 59de064486cd08c976f19ece2b5ccee92f8bb0e0
+          persist-credentials: false
+      - run: |
+          git rev-parse HEAD
+          docker build -t edge-test .
+          docker run --rm edge-test python -m pip check
+          docker run -d --name agent edge-test
+          sleep 5
+          docker exec agent python -c "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:5000/readyz'))['sqlite_ok']"
+          docker exec agent sh -c 'test ! -e /usr/sbin/nginx'
