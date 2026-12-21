@@ -164,6 +164,7 @@ trap 'exit 143' TERM
   cd -- "$validation"
   unset EDGE_INSTALL_ROOT EDGE_DATA_DIR EDGE_REPORTS_DIR EDGE_BACKUPS_DIR EDGE_APP_DIR
   unset EDGE_UPDATE_LOCK_FILE EDGE_SERVICE_NAME EDGE_PARENT_SHARED_FD PYTHONPATH
+  unset EDGE_HEALTH_URL EDGE_EXPECTED_SHA EDGE_UPDATE_CHANNEL EDGE_ALLOW_MAIN_UPDATE
   export EDGE_DB_PATH="$validation/history.db" REPORTS_DIR="$validation/reports"
   export SECRETS_PATH="$validation/secrets.env" EDGE_SECRETS_PATH="$validation/secrets.env"
   if [[ "$candidate" != "$VENV_DIR" ]]; then
