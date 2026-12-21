@@ -185,6 +185,7 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
     executable(
         tools / "pytest",
         'test -z "${EDGE_INSTALL_ROOT:-}" && test -z "${EDGE_DATA_DIR:-}" || exit 1\n'
+        'test -z "$EDGE_EXPECTED_SHA" && test -z "$EDGE_HEALTH_URL" || exit 1\n'
         'test -n "$EDGE_DB_PATH" && test -n "$REPORTS_DIR" || exit 1\n'
         'test "$EDGE_DB_PATH" != "$DEPLOYED_DB" || exit 1\n'
         '[ "$FAILING_STEP" != pytest ]',
@@ -222,6 +223,7 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
         "EDGE_DB_PATH": str(tmp_path / "data/history.db"),
         "REAL_BACKUP_SCRIPT": str(_repo_root() / "scripts/backup_state.sh"),
         "OLD_SHA": old_sha,
+        "EDGE_EXPECTED_SHA": new_sha,
     }
     script = _repo_root() / "scripts/update_safe.sh"
     result = subprocess.run(

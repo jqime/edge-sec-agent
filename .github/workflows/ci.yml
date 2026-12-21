@@ -128,11 +128,15 @@ jobs:
         root=/opt/edge-sec-agent
         app="$root/app/current"
         old=$(sudo git -C "$app" rev-parse HEAD)
-        if sudo env EDGE_HEALTH_URL=http://127.0.0.1:5000/missing "$app/scripts/update_safe.sh" --channel ci-install; then exit 1; fi
+        candidate=$(sudo git -C "$source_dir/repo" rev-parse HEAD)
+        if sudo env EDGE_EXPECTED_SHA="$candidate" EDGE_HEALTH_URL=http://127.0.0.1:5000/missing \
+            "$app/scripts/update_safe.sh" --channel ci-install > "$source_dir/rollback.log" 2>&1; then exit 1; fi
+        grep -F 'control de salud tras la actualización' "$source_dir/rollback.log"
+        grep -F "Restaurando $old" "$source_dir/rollback.log"
         test "$(sudo git -C "$app" rev-parse HEAD)" = "$old"
         test ! -L "$root/app/venv"
         sudo find "$root/app" -maxdepth 2 -name pyvenv.cfg | grep -F "/env."
         curl -fsS http://127.0.0.1:5000/readyz
-        sudo "$app/scripts/update_safe.sh" --channel ci-install
+        sudo env EDGE_EXPECTED_SHA="$candidate" "$app/scripts/update_safe.sh" --channel ci-install
         test -L "$root/app/venv"
         test "$(sudo git -C "$app" rev-parse HEAD)" = "$(sudo git -C "$source_dir/repo" rev-parse HEAD)"
