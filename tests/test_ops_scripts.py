@@ -52,6 +52,10 @@ def test_backup_and_restore_roundtrip(tmp_path: Path):
     env = os.environ.copy()
     env["EDGE_INSTALL_ROOT"] = str(install_root)
 
+    unrelated = backups_dir / "20200101-000000"
+    unrelated.mkdir()
+    (unrelated / "notes").write_text("keep")
+    os.utime(unrelated, (1, 1))
     backup_script = _repo_root() / "scripts/backup_state.sh"
     backup_result = subprocess.run(
         [str(backup_script)], env=env, capture_output=True, text=True, check=False
@@ -59,6 +63,12 @@ def test_backup_and_restore_roundtrip(tmp_path: Path):
     assert backup_result.returncode == 0, backup_result.stderr
     backup_path = Path(backup_result.stdout.strip())
     assert (backup_path / "SHA256SUMS").exists()
+    assert (unrelated / "notes").read_text() == "keep"
+    snapshot = tmp_path / "mcp.db"
+    subprocess.run(["bash", "-ec", 'source scripts/maintenance.sh; edge_snapshot "$1" "$2"',
+                    "test", db_path, snapshot], check=True, cwd=_repo_root())
+    with sqlite3.connect(snapshot) as copy:
+        assert copy.execute("SELECT score FROM metrics").fetchone() == (99,)
 
     con.close()
     db_path.unlink()
@@ -162,7 +172,7 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
 
     tools = tmp_path / "app/venv/bin"
     tools.mkdir(parents=True)
-    for name in ("ruff", "mypy", "pytest"):
+    for name in ("python", "ruff", "mypy", "pytest"):
         executable(tools / name, '[ "$FAILING_STEP" != "${0##*/}" ]')
     executable(
         tools / "pytest",
@@ -178,6 +188,7 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
     )
     executable(
         tools / "curl",
+        'case "$*" in *"/readyz") ;; *) exit 1 ;; esac\n'
         '[ "$FAILING_STEP" != health ] || [ "$(git rev-parse HEAD)" = "$OLD_SHA" ]',
     )
     executable(tools / "sleep", "exit 0")

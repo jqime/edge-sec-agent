@@ -15,26 +15,13 @@ edge_maintenance_lock "$DATA_DIR" || exit 75
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 OUT_DIR="$BACKUPS_DIR/$STAMP"
 
+umask 077
 mkdir -p "$BACKUPS_DIR"
 STAGING_DIR="$(mktemp -d "$BACKUPS_DIR/.pending.XXXXXXXX")"
 trap 'rm -rf -- "$STAGING_DIR"' EXIT
 
 if [[ -f "$DATA_DIR/history.db" ]]; then
-  python3 - "$DATA_DIR/history.db" "$STAGING_DIR/history.db" <<'PYTHON'
-import sqlite3
-import sys
-from contextlib import closing
-from pathlib import Path
-
-source, destination = sys.argv[1:]
-with closing(sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True)) as src:
-    with closing(sqlite3.connect(destination)) as dst:
-        src.backup(dst)
-        dst.execute("PRAGMA journal_mode=DELETE")
-        ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
-        if ok.lower() != "ok":
-            raise SystemExit(f"SQLite integrity_check falló: {ok}")
-PYTHON
+  edge_snapshot "$DATA_DIR/history.db" "$STAGING_DIR/history.db"
 fi
 
 if [[ -d "$REPORTS_DIR" ]]; then
@@ -54,6 +41,31 @@ if [[ -e "$OUT_DIR" ]]; then
 fi
 mv -T -- "$STAGING_DIR" "$OUT_DIR"
 
-find "$BACKUPS_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.pending.*' -mtime +"$RETENTION_DAYS" -exec rm -rf {} +
+python3 - "$BACKUPS_DIR" "$RETENTION_DAYS" "$INSTALL_ROOT" <<'PY'
+import re, shutil, sys, time
+from pathlib import Path
+
+root, days, install = sys.argv[1:]
+if not days.isdecimal():
+    raise SystemExit("Invalid retention")
+cutoff = time.time() - (int(days) + 1) * 86400
+for entry in Path(root).iterdir():
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}(?:-[a-zA-Z0-9]{8})?", entry.name):
+        continue
+    if entry.is_symlink() or not entry.is_dir() or entry.stat().st_mtime >= cutoff:
+        continue
+    files = set(entry.iterdir())
+    required = {entry / "manifest.txt", entry / "SHA256SUMS"}
+    if not required <= files <= required | {entry / "history.db", entry / "reports.tar.gz"}:
+        continue
+    if any(f.is_symlink() or not f.is_file() for f in files):
+        continue
+    if f"install_root={install}" not in (entry / "manifest.txt").read_bytes().decode(errors="replace").splitlines():
+        continue
+    import subprocess
+    expected = set(subprocess.check_output(["sha256sum", "--", *sorted(f.name for f in files if f.name != "SHA256SUMS")], cwd=entry, text=True).splitlines())
+    if set((entry / "SHA256SUMS").read_bytes().decode(errors="replace").splitlines()) == expected:
+        shutil.rmtree(entry)
+PY
 
 echo "$OUT_DIR"
