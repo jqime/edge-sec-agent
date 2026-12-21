@@ -113,18 +113,21 @@ jobs:
         git -C "$source_dir/repo" branch ci-install HEAD
         sudo chown root:root "$source_dir/repo" "$source_dir/repo/.git"
         for pass in 1 2; do
-          sudo bash install.sh --repo-url "$source_dir/repo" --channel ci-install --without-firewall
+          sudo bash install.sh --install-root /srv/edge-sec-agent --repo-url "$source_dir/repo" --channel ci-install --without-firewall
           sudo systemctl is-active edge-sec-agent
           for path in app app/current app/current/.git app/current/scripts app/venv config backups; do
-            sudo -u edgesec test ! -w "/opt/edge-sec-agent/$path"
+            sudo -u edgesec test ! -w "/srv/edge-sec-agent/$path"
           done
-          sudo -u edgesec test -w /opt/edge-sec-agent/data
-          test "$(sudo stat -c '%U:%a' /opt/edge-sec-agent/backups)" = root:700
+          sudo -u edgesec test -w /srv/edge-sec-agent/data
+          test "$(sudo stat -c '%U:%a' /srv/edge-sec-agent/backups)" = root:700
           curl -fsS http://127.0.0.1:5000/readyz
         done
         sudo systemctl start edge-sec-agent-backup.service
+        sudo systemctl start edge-sec-agent-sample.service
+        sudo -u edgesec test -w /srv/edge-sec-agent/data/history.db
+        test "$(sudo stat -c '%U:%a' /srv/edge-sec-agent/data/history.db)" = edgesec:600
         sudo bash -e <<'CHECK'
-        base=$(mktemp -d /opt/edge-check.XXXXXXXX)
+        base=$(mktemp -d /srv/edge-check.XXXXXXXX)
         verify() { /usr/bin/python3 -I /usr/local/libexec/edge-verify.py "$base/root"; }
         mkdir -p "$base/root/app/current/scripts"
         verify
@@ -142,18 +145,18 @@ jobs:
         sudo git -C "$source_dir/repo" switch ci-install
         echo '# CI candidate' | sudo tee -a "$source_dir/repo/requirements.txt"
         sudo git -C "$source_dir/repo" -c user.name=CI -c user.email=ci@example.invalid commit -am candidate
-        root=/opt/edge-sec-agent
+        root=/srv/edge-sec-agent
         app="$root/app/current"
         old=$(sudo git -C "$app" rev-parse HEAD)
         candidate=$(sudo git -C "$source_dir/repo" rev-parse HEAD)
-        if sudo env EDGE_EXPECTED_SHA="$candidate" EDGE_HEALTH_URL=http://127.0.0.1:5000/missing \
+        if sudo env EDGE_INSTALL_ROOT="$root" EDGE_EXPECTED_SHA="$candidate" EDGE_HEALTH_URL=http://127.0.0.1:5000/missing \
             "$app/scripts/update_safe.sh" --channel ci-install > "$source_dir/rollback.log" 2>&1; then exit 1; fi
-        grep -F 'control de salud tras la actualización' "$source_dir/rollback.log"
+        grep -F 'control de salud tras la actualización' "$source_dir/rollback.log" || { tail -30 "$source_dir/rollback.log"; exit 1; }
         grep -F "Restaurando $old" "$source_dir/rollback.log"
         test "$(sudo git -C "$app" rev-parse HEAD)" = "$old"
         test ! -L "$root/app/venv"
         sudo find "$root/app" -maxdepth 2 -name pyvenv.cfg | grep -F "/env."
         curl -fsS http://127.0.0.1:5000/readyz
-        sudo env EDGE_EXPECTED_SHA="$candidate" "$app/scripts/update_safe.sh" --channel ci-install
+        sudo env EDGE_INSTALL_ROOT="$root" EDGE_EXPECTED_SHA="$candidate" "$app/scripts/update_safe.sh" --channel ci-install
         test -L "$root/app/venv"
         test "$(sudo git -C "$app" rev-parse HEAD)" = "$(sudo git -C "$source_dir/repo" rev-parse HEAD)"
