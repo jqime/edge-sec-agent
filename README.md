@@ -35,7 +35,7 @@ Report requests run the CLI synchronously. A separate timer triggers backups.
 `/metrics` leaves the sample count unchanged. Running `scripts/sec-agent --security`
 adds a row and saves a text report. The native installer enables a
 [15-minute timer](systemd/edge-sec-agent-sample.timer) that records one row per
-run without generating a report. Existing nodes need the [unit migration](docs/OPERATIONS.md#muestreo-y-migración-a-14). On startup the agent
+run without generating a report. Existing nodes need the [unit migration](docs/OPERATIONS.md#muestreo-y-migración-a-14). When inserting a sample the agent
 prunes samples older than 30 days. Report files have a separate lifecycle.
 
 ## Quick start

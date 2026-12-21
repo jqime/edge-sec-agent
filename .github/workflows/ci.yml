@@ -28,6 +28,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         fetch-depth: 0
+        persist-credentials: false
 
     - name: Configurar Python
       uses: actions/setup-python@v5
@@ -103,3 +104,20 @@ jobs:
     - name: Tests de integración (solo ARM64)
       if: matrix.os == 'ubuntu-24.04-arm'
       run: pytest tests/ -m integration -v --tb=short
+
+    - name: Clean install and repeat on disposable ARM64 runner
+      if: matrix.os == 'ubuntu-24.04-arm'
+      run: |
+        source_dir=$(mktemp -d)
+        git clone --quiet --no-local . "$source_dir/repo"
+        git -C "$source_dir/repo" branch ci-install HEAD
+        sudo chown root:root "$source_dir/repo" "$source_dir/repo/.git"
+        for pass in 1 2; do
+          sudo bash install.sh --repo-url "$source_dir/repo" --channel ci-install --without-firewall
+          sudo systemctl is-active edge-sec-agent
+          sudo -u edgesec test ! -w /opt/edge-sec-agent/backups
+          test "$(sudo stat -c '%U:%a' /opt/edge-sec-agent/backups)" = root:700
+          curl -fsS http://127.0.0.1:5000/readyz
+        done
+        sudo systemctl start edge-sec-agent-backup.service
+        sudo systemctl show edge-sec-agent-update.timer -p UnitFileState --value | grep -Fx disabled

@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -161,6 +162,8 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
     git("add", ".")
     git("commit", "-m", "original")
     old_sha = git("rev-parse", "HEAD")
+    if failure in ("health", ""):
+        (app / "requirements.txt").write_text("# synthetic change")
     (app / "src" / "new.py").write_text("value = 1\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "updated")
@@ -192,9 +195,22 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
         '[ "$FAILING_STEP" != health ] || [ "$(git rev-parse HEAD)" = "$OLD_SHA" ]',
     )
     executable(tools / "sleep", "exit 0")
+    # Keep the fake service manager outside the environment being switched.
+    mocks = tmp_path / "mocks"
+    mocks.mkdir()
+    for name in ("sleep", "systemctl", "curl"):
+        (tools / name).rename(mocks / name)
+    executable(
+        mocks / "python3",
+        'if [ "$1" = -m ] && [ "$2" = venv ]; then\n'
+        '  cp -r "$TOOLS" "$3/bin" && touch "$3/candidate"\n'
+        'else exec "$REAL_PYTHON" "$@"; fi',
+    )
     env = {
         **os.environ,
-        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "PATH": f"{mocks}{os.pathsep}{os.environ['PATH']}",
+        "TOOLS": str(tools),
+        "REAL_PYTHON": sys.executable,
         "EDGE_INSTALL_ROOT": str(tmp_path),
         "FAILING_STEP": failure,
         "DEPLOYED_DB": str(tmp_path / "data/history.db"),
@@ -207,6 +223,7 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
         [str(script)], cwd=app, env=env, capture_output=True, text=True, check=False
     )
     assert (tmp_path / "backup-head").read_text().strip() == old_sha
+    assert (tools.parent / "candidate").exists() == (not failure)
     assert git("branch", "--show-current") == "stable"
     assert git("rev-parse", "HEAD") == (old_sha if failure else new_sha)
     assert (result.returncode != 0) == bool(failure), result.stderr

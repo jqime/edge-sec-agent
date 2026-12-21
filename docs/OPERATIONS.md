@@ -13,7 +13,7 @@ antes de sacar conclusiones sobre un equipo concreto.
 | `config/edge-sec-agent.env` | Configuración de las unidades principales. Al crearse pertenece a `root:edgesec` con modo 0640. |
 | `secrets.env` | Fichero opcional separado. Limita la lectura a la cuenta que lo necesita y mantenlo fuera de Git. |
 | `data/` | `history.db`, bloqueo de mantenimiento, posible marcador de recuperación y metadatos de actualización. |
-| `reports/`, `backups/`, `logs/` | Directorios persistentes. El instalador comprueba que `edgesec` pueda escribir en ellos y en `data/`. |
+| `reports/`, `backups/`, `logs/` | Directorios persistentes. El instalador reserva backups a root (0700). El servicio puede escribir en data, reports y logs. |
 
 Gunicorn usa `ProtectHome=true`. Mantén las rutas fuera de `/root`.
 La aplicación admite `REPORTS_DIR` antes de `EDGE_REPORTS_DIR`. Los scripts de
@@ -143,9 +143,9 @@ journalctl -u edge-sec-agent-backup.service -n 10 --no-pager
 ```
 
 El [script](../scripts/backup_state.sh) prepara la copia en `.pending.*` y
-publica el directorio terminado. La retención usa `find -mtime +14` por defecto
-(`EDGE_BACKUP_RETENTION_DAYS`). Puede eliminar cualquier subdirectorio antiguo
-de primer nivel salvo `.pending.*`. Dedica `backups/` exclusivamente a esta tarea.
+publica el directorio terminado. La retención predeterminada conserva al menos
+14 días completos. Solo retira directorios fechados con manifiesto de esta
+instalación, archivos conocidos y sumas válidas. Las copias MCP se administran aparte.
 
 La copia incluye las transacciones confirmadas de SQLite en WAL. Los informes se
 archivan después. Para obtener un punto de corte común, detén los productores.
