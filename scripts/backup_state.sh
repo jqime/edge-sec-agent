@@ -20,6 +20,9 @@ mkdir -p "$BACKUPS_DIR"
 STAGING_DIR="$(mktemp -d "$BACKUPS_DIR/.pending.XXXXXXXX")"
 trap 'rm -rf -- "$STAGING_DIR"' EXIT
 
+for path in "$DATA_DIR" "$REPORTS_DIR" "$DATA_DIR"/history.db{,-wal,-shm}; do
+  [[ ! -L "$path" ]] || { echo "Enlace no permitido" >&2; exit 1; }
+done
 if [[ -f "$DATA_DIR/history.db" ]]; then
   edge_snapshot "$DATA_DIR/history.db" "$STAGING_DIR/history.db"
 fi

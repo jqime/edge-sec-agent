@@ -10,7 +10,7 @@ HEALTH_URL="${EDGE_HEALTH_URL:-http://127.0.0.1:5000/readyz}"
 TIMEOUT_SEC="${EDGE_UPDATE_TIMEOUT_SEC:-900}"
 DRY_RUN=0
 git_safe() {
-  git -c "safe.directory=$APP_DIR" -C "$APP_DIR" "$@"
+  git -C "$APP_DIR" "$@"
 }
 
 usage() {
@@ -40,6 +40,9 @@ if [[ ! -d "$APP_DIR/.git" ]]; then
   exit 1
 fi
 
+if [[ "$(realpath "$0")" == "$APP_DIR/scripts/update_safe.sh" ]]; then
+  /usr/bin/python3 -I /usr/local/libexec/edge-verify.py "$INSTALL_ROOT"
+fi
 source "$(dirname "${BASH_SOURCE[0]}")/maintenance.sh"
 maintenance_data="${EDGE_DATA_DIR:-$INSTALL_ROOT/data}"
 if [[ -z "${EDGE_DATA_DIR:-}" && -z "${EDGE_INSTALL_ROOT:-}" && -n "${EDGE_DB_PATH:-}" ]]; then
@@ -80,6 +83,10 @@ fi
 
 git_safe fetch --prune origin
 NEW_SHA="$(git_safe rev-parse --verify "$REMOTE_REF^{commit}")"
+if git_safe ls-tree -r "$NEW_SHA" | grep '^120000 ' >/dev/null; then
+  echo "El candidato contiene enlaces simbólicos" >&2
+  exit 1
+fi
 TARGET_SHA="$(git_safe rev-parse --verify "refs/heads/$CHANNEL" 2>/dev/null || true)"
 if [[ -n "$TARGET_SHA" ]] && ! git_safe merge-base --is-ancestor "$TARGET_SHA" "$NEW_SHA"; then
   echo "El canal local $CHANNEL diverge de origin/$CHANNEL. Abortando actualización." >&2

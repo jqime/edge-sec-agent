@@ -115,11 +115,28 @@ jobs:
         for pass in 1 2; do
           sudo bash install.sh --repo-url "$source_dir/repo" --channel ci-install --without-firewall
           sudo systemctl is-active edge-sec-agent
-          sudo -u edgesec test ! -w /opt/edge-sec-agent/backups
+          for path in app app/current app/current/.git app/current/scripts app/venv config backups; do
+            sudo -u edgesec test ! -w "/opt/edge-sec-agent/$path"
+          done
+          sudo -u edgesec test -w /opt/edge-sec-agent/data
           test "$(sudo stat -c '%U:%a' /opt/edge-sec-agent/backups)" = root:700
           curl -fsS http://127.0.0.1:5000/readyz
         done
         sudo systemctl start edge-sec-agent-backup.service
+        sudo bash -e <<'CHECK'
+        base=$(mktemp -d /opt/edge-check.XXXXXXXX)
+        verify() { /usr/bin/python3 -I /usr/local/libexec/edge-verify.py "$base/root"; }
+        mkdir -p "$base/root/app/current/scripts"
+        verify
+        chmod 0777 "$base"
+        if verify; then exit 1; fi
+        chmod 0755 "$base"
+        chown edgesec "$base/root/app/current/scripts"
+        if verify; then exit 1; fi
+        chown root "$base/root/app/current/scripts"
+        ln -s /tmp "$base/root/config"
+        if verify; then exit 1; fi
+        CHECK
         sudo systemctl show edge-sec-agent-update.timer -p UnitFileState --value | grep -Fx disabled
         # Exercise the actual dependency switch and rollback without a live device.
         sudo git -C "$source_dir/repo" switch ci-install

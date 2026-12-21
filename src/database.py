@@ -23,6 +23,12 @@ DB_PATH = os.environ.get(
 
 def _get_conn() -> sqlite3.Connection:
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    try:
+        fd = os.open(DB_PATH, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        os.close(fd)
     # Reopen after contention so a competing WAL conversion cannot leave stale state.
     deadline = time.monotonic() + 10
     while True:

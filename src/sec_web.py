@@ -47,6 +47,7 @@ _SECURE_AGENT_SCRIPT = f"{_SCRIPT_DIR}/sec-agent"
 
 logger = logging.getLogger("edge-sec-agent.web")
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
 _APP_START_MONOTONIC = time.monotonic()
 _stats_lock = threading.Lock()
 _stats: dict[str, float] = {
