@@ -75,7 +75,7 @@ def test_units_use_persistent_state_and_unprivileged_sampler():
     assert "--security" not in (ROOT / "scripts/health_watchdog.sh").read_text()
 
 
-def test_incremental_rag_preserves_legacy_rows_and_rolls_back(tmp_path, monkeypatch):
+def test_incremental_rag_preserves_sanitized_rows_and_rolls_back(tmp_path, monkeypatch):
     pytest.importorskip("sqlite_vec")
     pytest.importorskip("ollama")
     from scripts import rag_query as rag
@@ -84,16 +84,15 @@ def test_incremental_rag_preserves_legacy_rows_and_rolls_back(tmp_path, monkeypa
     monkeypatch.setenv("RAG_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("COWRIE_LOG", str(log))
     monkeypatch.setattr(rag, "embed", lambda text: [0.1] * 768)
-    log.write_text('{"eventid":"old"}\n')
+    log.write_text('{"eventid":"cowrie.login.success"}\n')
     rag.cmd_ingest(None)
     db = rag.connect_db()
-    db.execute("PRAGMA user_version=0")
-    db.commit()
+    assert "cowrie.login.success" in rag.retrieve("login", 1)[0]
     db.close()
-    log.write_text('{"eventid":"recent"}\n')
+    log.write_text('{"eventid":"cowrie.command.input"}\n')
     rag.cmd_ingest(None)
     rag.cmd_ingest(None)
-    log.write_text('{"eventid":"next"}\n{"eventid":"fail"}\n')
+    log.write_text('{"eventid":"cowrie.session.connect"}\n{"eventid":"cowrie.login.failed"}\n')
 
     def embed(text):
         probe = sqlite3.connect(tmp_path / "index.db", timeout=0)
@@ -107,7 +106,7 @@ def test_incremental_rag_preserves_legacy_rows_and_rolls_back(tmp_path, monkeypa
     with pytest.raises(RuntimeError, match="offline"):
         rag.cmd_ingest(None)
     db = rag.connect_db()
-    assert sorted(db.execute("SELECT eventid FROM events")) == [("old",), ("recent",)]
+    assert sorted(db.execute("SELECT eventid FROM events")) == [("cowrie.command.input",), ("cowrie.login.success",)]
     db.execute("PRAGMA user_version=99")
     db.commit()
     db.close()
