@@ -27,6 +27,8 @@ def test_questions_rotation_and_private_index(tmp_path, monkeypatch, capsys):
     assert "fallos: 2 (cowrie.login.failed) 192.0.2.4=2" in ask("¿Fallos por IP?")
     assert "comandos: 1" in ask("¿Qué comandos se observaron?")
     assert "Sin evidencia" in ask("¿Quién comprometió el host?")
+    monkeypatch.setattr(rag, "classify", lambda question: "comandos")
+    assert "Sin evidencia" in ask("¿Quién comprometió el host?", local=False)
     log.write_text(rows * 2 + '{"eventid":"SECRET_SYNTH","src_ip":"SECRET_SYNTH"}')
     assert "accesos: 2" in ask("accesos")
     texts = []

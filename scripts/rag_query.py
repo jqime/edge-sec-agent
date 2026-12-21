@@ -246,6 +246,9 @@ def cmd_ask(args: argparse.Namespace) -> None:
         print(f"UTC {times[0]} a {times[-1]} · antigüedad {age.days} días")
     if len(times) != len(events):
         print("Hay eventos sin fecha fiable.")
+    if re.search(r"compromet|compromiso|atribuci|identidad|autor real|predice|mañana", question, re.I):
+        print("Sin evidencia suficiente para responder.")
+        return
     rules = {"fallos": "fall|rechaz", "comandos": "comando|órdenes",
              "accesos": "acceso|éxito|exitos", "conexiones": "conexi",
              "resumen": "resumen|por ip|eventos|actividad"}
