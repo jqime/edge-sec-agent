@@ -42,7 +42,7 @@ fi
 mv -T -- "$STAGING_DIR" "$OUT_DIR"
 
 python3 - "$BACKUPS_DIR" "$RETENTION_DAYS" "$INSTALL_ROOT" <<'PY'
-import re, shutil, sys, time
+import re, shutil, subprocess, sys, time
 from pathlib import Path
 
 root, days, install = sys.argv[1:]
@@ -62,8 +62,10 @@ for entry in Path(root).iterdir():
         continue
     if f"install_root={install}" not in (entry / "manifest.txt").read_bytes().decode(errors="replace").splitlines():
         continue
-    import subprocess
-    expected = set(subprocess.check_output(["sha256sum", "--", *sorted(f.name for f in files if f.name != "SHA256SUMS")], cwd=entry, text=True).splitlines())
+    names = sorted(f.name for f in files if f.name != "SHA256SUMS")
+    expected = set(subprocess.check_output(
+        ["sha256sum", "--", *names], cwd=entry, text=True
+    ).splitlines())
     if set((entry / "SHA256SUMS").read_bytes().decode(errors="replace").splitlines()) == expected:
         shutil.rmtree(entry)
 PY

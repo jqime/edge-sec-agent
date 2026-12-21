@@ -121,3 +121,18 @@ jobs:
         done
         sudo systemctl start edge-sec-agent-backup.service
         sudo systemctl show edge-sec-agent-update.timer -p UnitFileState --value | grep -Fx disabled
+        # Exercise the actual dependency switch and rollback without a live device.
+        sudo git -C "$source_dir/repo" switch ci-install
+        echo '# CI candidate' | sudo tee -a "$source_dir/repo/requirements.txt"
+        sudo git -C "$source_dir/repo" -c user.name=CI -c user.email=ci@example.invalid commit -am candidate
+        root=/opt/edge-sec-agent
+        app="$root/app/current"
+        old=$(sudo git -C "$app" rev-parse HEAD)
+        if sudo env EDGE_HEALTH_URL=http://127.0.0.1:5000/missing "$app/scripts/update_safe.sh" --channel ci-install; then exit 1; fi
+        test "$(sudo git -C "$app" rev-parse HEAD)" = "$old"
+        test ! -L "$root/app/venv"
+        sudo find "$root/app" -maxdepth 2 -name pyvenv.cfg | grep -F "/env."
+        curl -fsS http://127.0.0.1:5000/readyz
+        sudo "$app/scripts/update_safe.sh" --channel ci-install
+        test -L "$root/app/venv"
+        test "$(sudo git -C "$app" rev-parse HEAD)" = "$(sudo git -C "$source_dir/repo" rev-parse HEAD)"

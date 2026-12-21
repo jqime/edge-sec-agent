@@ -287,7 +287,7 @@ class TestChatPaths:
         mock_run.return_value.stderr = ""
         mock_run.return_value.returncode = 0
 
-        resp = client.post("/ask", json={"pregunta": "estado"})
+        resp = client.post("/ask", json={"pregunta": "--html"})
         assert resp.status_code == 200
         assert resp.get_json()["respuesta"] == "informe"
         assert mock_run.called

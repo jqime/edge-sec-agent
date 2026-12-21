@@ -193,21 +193,4 @@ def get_last_days_scores(days: int = 7) -> list[dict[str, Any]]:
         conn.close()
 
 
-@shared()
-def prune_old_metrics(days: int = 30) -> int:
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-    conn = _get_conn()
-    try:
-        deleted = conn.execute("DELETE FROM metrics WHERE timestamp < ?", (cutoff,)).rowcount
-        conn.commit()
-        if deleted:
-            logger.info("Podadas %d métricas anteriores a %s días", deleted, days)
-        return deleted or 0
-    except sqlite3.Error as exc:
-        logger.error("Error al podar métricas viejas: %s", exc)
-        return 0
-    finally:
-        conn.close()
-
-
 init_db()

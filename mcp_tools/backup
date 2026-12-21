@@ -15,4 +15,16 @@ for file in /etc/ssh /etc/ufw /etc/fail2ban/jail.local /etc/fail2ban/jail.d; do
 done
 (cd "$BACKUP_DIR" && tar -czf archive.tmp -- *)
 mv -T "$BACKUP_DIR/archive.tmp" "$BACKUP_DIR.tar.gz"
+(
+  cd "$BACKUP_BASE"
+  archive="$(basename "$BACKUP_DIR").tar.gz"
+  sha256sum -- "$archive" > "$archive.sha256"
+  while IFS= read -r -d '' old; do
+    [[ "$old" =~ ^\./mcp-[0-9]{8}_[0-9]{6}\.[a-zA-Z0-9]{8}\.tar\.gz$ ]] || continue
+    [[ -f "$old.sha256" && ! -L "$old.sha256" ]] || continue
+    if [[ "$(sha256sum -- "$(basename "$old")")" == "$(cat "$old.sha256")" ]]; then
+      rm -- "$old" "$old.sha256"
+    fi
+  done < <(find . -maxdepth 1 -type f -name 'mcp-*.tar.gz' -mtime +7 -print0)
+)
 echo "$BACKUP_DIR.tar.gz"

@@ -145,7 +145,7 @@ journalctl -u edge-sec-agent-backup.service -n 10 --no-pager
 El [script](../scripts/backup_state.sh) prepara la copia en `.pending.*` y
 publica el directorio terminado. La retención predeterminada conserva al menos
 14 días completos. Solo retira directorios fechados con manifiesto de esta
-instalación, archivos conocidos y sumas válidas. Las copias MCP se administran aparte.
+instalación, archivos conocidos y sumas válidas. MCP retira sus propios archivos tras siete días completos si la suma lateral coincide.
 
 La copia incluye las transacciones confirmadas de SQLite en WAL. Los informes se
 archivan después. Para obtener un punto de corte común, detén los productores.

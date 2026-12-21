@@ -71,6 +71,11 @@ def test_backup_and_restore_roundtrip(tmp_path: Path):
     with sqlite3.connect(snapshot) as copy:
         assert copy.execute("SELECT score FROM metrics").fetchone() == (99,)
 
+    expired = backups_dir / "20200102-000000"
+    backup_path.rename(expired)
+    os.utime(expired, (1, 1))
+    backup_path = Path(subprocess.check_output([backup_script], env=env, text=True).strip())
+    assert not expired.exists() and unrelated.exists()
     con.close()
     db_path.unlink()
     (reports_dir / "report.txt").unlink()

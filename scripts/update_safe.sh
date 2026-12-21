@@ -26,7 +26,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-git check-ref-format --branch "$CHANNEL" >/dev/null
+[[ "$CHANNEL" != -* && "$CHANNEL" != *"@{"* ]] || exit 2
+git check-ref-format "refs/heads/$CHANNEL"
 if [[ "$CHANNEL" == "main" || "$CHANNEL" == "master" ]]; then
   if [[ "${EDGE_ALLOW_MAIN_UPDATE:-0}" != "1" ]]; then
     echo "Actualización de $CHANNEL bloqueada por seguridad. Usa EDGE_ALLOW_MAIN_UPDATE=1 explícitamente." >&2
@@ -155,8 +156,8 @@ trap rollback EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-export PATH="$candidate/bin:$PATH"
 (
+  export PATH="$candidate/bin:$PATH"
   validation=$(mktemp -d)
   trap 'rm -rf -- "$validation"' EXIT
   git_safe archive "$NEW_SHA" | tar -x -C "$validation"
@@ -170,6 +171,7 @@ export PATH="$candidate/bin:$PATH"
     timeout "$TIMEOUT_SEC" "$candidate/bin/python" -m pip install --only-binary=:all: -r requirements.txt -r requirements-dev.txt
   fi
   "$candidate/bin/python" -m pip check
+  "$candidate/bin/python" -m pip install --no-index --dry-run -r requirements.txt -r requirements-dev.txt
   timeout "$TIMEOUT_SEC" "$candidate/bin/python" -m compileall -q src
   timeout "$TIMEOUT_SEC" "$candidate/bin/ruff" check src tests
   timeout "$TIMEOUT_SEC" "$candidate/bin/mypy" src --ignore-missing-imports

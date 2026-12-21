@@ -70,11 +70,10 @@ if os.path.exists(SECRETS_PATH):
 
 
 def _run_command(cmd: str, timeout: int = 10) -> str:
-    """Ejecuta un comando shell y devuelve stdout+stderr, o '-' en error."""
+    """Ejecuta un comando y devuelve stdout+stderr, o '-' en error."""
     try:
         r = subprocess.run(
-            cmd,
-            shell=True,
+            cmd.split(),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -86,27 +85,18 @@ def _run_command(cmd: str, timeout: int = 10) -> str:
         return "-"
 
 
-def get_ctx() -> dict[str, str]:
-    """Devuelve un resumen rápido del contexto del sistema (uso externo/MCP)."""
-    temp_raw = _run_command("cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null")
+def _recent_failure(line: str, now: datetime) -> bool:
     try:
-        temp = f"{int(temp_raw) / 1000:.1f}C"
-    except (ValueError, TypeError):
-        temp = "?"
-    ports = _run_command(
-        "ss -tlnp 2>/dev/null | awk 'NR>1{print $4}' "
-        "| rev | cut -d: -f1 | rev | sort -n | uniq | tr '\\n' ' '"
-    )
-    ip = _run_command("hostname -I").split()[0] if _run_command("hostname -I") != "-" else "?"
-    ram = _run_command("free -h | awk '/Mem/{print $3\"/\"$2}'")
-    failed = _run_command("lastb 2>/dev/null | wc -l")
-    return {
-        "ip": ip,
-        "ram": ram,
-        "temp": temp,
-        "ports": ports.strip() or "ninguno",
-        "failed": failed.strip(),
-    }
+        try:
+            stamp = datetime.fromisoformat(line.split()[0].replace("Z", "+00:00"))
+        except ValueError:
+            year = now.astimezone().year
+            stamp = datetime.strptime(f"{year} {line[:15]}", "%Y %b %d %H:%M:%S")
+            if stamp.timestamp() > now.timestamp() + 86400:
+                stamp = stamp.replace(year=year - 1)
+        return 0 <= now.timestamp() - stamp.timestamp() <= 900
+    except (ValueError, OverflowError, OSError):
+        return False
 
 
 def _count_ssh_failures(*, recent: bool = False) -> int:
@@ -128,19 +118,8 @@ def _count_ssh_failures(*, recent: bool = False) -> int:
                         or "authentication failure" in line.lower()
                         or "Bad password attempt" in line
                         or "Bad PAM password attempt" in line
-                    ):
-                        if recent:
-                            try:
-                                stamp = datetime.fromisoformat(line.split()[0].replace("Z", "+00:00"))
-                            except ValueError:
-                                try:
-                                    stamp = datetime.strptime(f"{now.year} {line[:15]}", "%Y %b %d %H:%M:%S")
-                                except ValueError:
-                                    continue
-                                if stamp.timestamp() > now.timestamp() + 86400:
-                                    stamp = stamp.replace(year=now.year - 1)
-                            if not 0 <= now.timestamp() - stamp.timestamp() <= 900:
-                                continue
+                        or "Login attempt for nonexistent user " in line
+                    ) and (not recent or _recent_failure(line, now)):
                         total += 1
         except (OSError, UnicodeDecodeError) as exc:
             logger.warning("No se pudo leer %s: %s", p, exc)
