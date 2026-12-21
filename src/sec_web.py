@@ -39,7 +39,7 @@ from src.agent import (
 )
 from src.auth_summary import dropbear_summary
 from src.database import DB_PATH, get_latest
-from src.maintenance import MaintenanceError, shared
+from src.maintenance import MaintenanceError, data_directory, shared
 
 # Ruta derivada de forma relativa al modulo (no hardcodeada /root/...)
 _SCRIPT_DIR = str(Path(__file__).resolve().parent.parent / "scripts")
@@ -200,21 +200,24 @@ def _check_sqlite() -> dict[str, Any]:
 def _last_update_info() -> dict[str, Any]:
     def _loader() -> dict[str, Any]:
         update_file = os.environ.get(
-            "EDGE_LAST_UPDATE_FILE", "/opt/edge-sec-agent/data/last_update.json"
+            "EDGE_LAST_UPDATE_FILE", str(data_directory() / "last_update.json")
         )
         if not os.path.exists(update_file):
             return {"updated_at": None, "commit": None, "channel": None}
         try:
-            import json
-
             with open(update_file, encoding="utf-8") as f:
-                payload = json.load(f)
+                payload = json.loads(f.read(4096))
+            if not isinstance(payload, dict) or not all(
+                isinstance(payload.get(key), (str, type(None)))
+                for key in ("updated_at", "commit", "channel")
+            ):
+                raise ValueError("Invalid update metadata")
             return {
                 "updated_at": payload.get("updated_at"),
                 "commit": payload.get("commit"),
                 "channel": payload.get("channel"),
             }
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, RecursionError):
             return {"updated_at": None, "commit": None, "channel": None}
 
     return _cached("last_update", 15, _loader)
@@ -418,6 +421,8 @@ def prometheus_metrics() -> Response:
         except ValueError:
             updated_epoch = 0
     commit = os.environ.get("EDGE_GIT_COMMIT", update.get("commit") or "unknown")
+    if not re.fullmatch(r"[a-fA-F0-9]{1,64}", commit):
+        commit = "unknown"
 
     lines = [
         "# HELP edge_sec_cpu_temperature_celsius CPU temperature in Celsius",

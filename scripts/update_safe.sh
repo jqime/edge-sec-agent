@@ -199,12 +199,12 @@ if ! wait_for_health; then
 fi
 
 mkdir -p "$INSTALL_ROOT/data"
-metadata_tmp="$(mktemp "$INSTALL_ROOT/data/.last_update.XXXXXXXX")"
+metadata_tmp="$(mktemp "$INSTALL_ROOT/.last_update.XXXXXXXX")"
 printf '{"updated_at":"%s","channel":"%s","commit":"%s","previous_commit":"%s"}\n' \
   "$(date -u +%FT%TZ)" "$CHANNEL" "$NEW_SHA" "$OLD_SHA" > "$metadata_tmp"
 chmod 0644 "$metadata_tmp"
 git_safe checkout -B "$CHANNEL" "$NEW_SHA"
 branch_updated=1
-mv -f -- "$metadata_tmp" "$INSTALL_ROOT/data/last_update.json"
+mv -fT -- "$metadata_tmp" "$INSTALL_ROOT/data/last_update.json"
 trap - EXIT INT TERM
 echo "Update seguro completado (canal=$CHANNEL, commit=$NEW_SHA)"

@@ -340,6 +340,14 @@ def test_chat_integration_runs_real_agent(client, tmp_path, monkeypatch):
 # ── Bootstrap validation ──────────────────────────────────────────────────
 
 
+def test_untrusted_build_label(client, monkeypatch):
+    monkeypatch.setenv("EDGE_GIT_COMMIT", 'bad"}\nforged_metric 1')
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "forged_metric" not in response.text
+    assert 'commit="unknown"' in response.text
+
+
 def test_oversized_report_requests():
     from src.sec_web import app
 

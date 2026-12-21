@@ -37,7 +37,9 @@ def verify(root):
             for path in pending.pop().iterdir():
                 if path.is_symlink():
                     target = os.readlink(path)
-                    if path == app / "venv" and re.fullmatch(
+                    if path.parent == app and re.fullmatch(
+                        r"venv|env\.[a-zA-Z0-9]{8}\.previous", path.name
+                    ) and re.fullmatch(
                         re.escape(str(app)) + r"/env\.[a-zA-Z0-9]{8}", target
                     ) and Path(target).is_dir():
                         continue

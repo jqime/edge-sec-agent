@@ -12,6 +12,7 @@ pip install -q -r requirements.txt sqlite-vec==0.1.9 ollama==0.6.5
 export EDGE_INSTALL_ROOT="$work/node" COWRIE_LOG="$PWD/tests/cowrie.jsonl"
 unset EDGE_DATA_DIR EDGE_REPORTS_DIR EDGE_BACKUPS_DIR EDGE_DB_PATH
 export SECRETS_PATH="$work/none" EDGE_SECRETS_PATH="$work/none"
+export EDGE_LAST_UPDATE_FILE="$work/none"
 export SSH_LOG_PATHS="$work/none" RAG_DB="$work/index.db"
 ```
 

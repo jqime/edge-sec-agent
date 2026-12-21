@@ -163,7 +163,7 @@ curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 
   http://127.0.0.1:5000/readyz >/dev/null || die "SQLite no está preparado; revise edge-sec-agent.service"
 metadata="$INSTALL_ROOT/data/last_update.json"
 if [[ ! -e "$metadata" ]]; then
-  tmp=$(mktemp "$INSTALL_ROOT/data/.bootstrap.XXXXXXXX")
+  tmp=$(mktemp "$INSTALL_ROOT/.bootstrap.XXXXXXXX")
   python3 - "$CHANNEL" "$expected" > "$tmp" <<'PY'
 import json, sys
 from datetime import datetime, timezone

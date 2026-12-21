@@ -9,6 +9,9 @@ fi
 REPORTS_DIR="${EDGE_REPORTS_DIR:-$INSTALL_ROOT/reports}"
 BACKUPS_DIR="${EDGE_BACKUPS_DIR:-$INSTALL_ROOT/backups}"
 RETENTION_DAYS="${EDGE_BACKUP_RETENTION_DAYS:-14}"
+for path in "$DATA_DIR" "$REPORTS_DIR" "$BACKUPS_DIR" "$DATA_DIR"/history.db{,-wal,-shm,-journal}; do
+  [[ ! -L "$path" ]] || { echo "Enlace no permitido" >&2; exit 1; }
+done
 source "$(dirname "${BASH_SOURCE[0]}")/maintenance.sh"
 edge_maintenance_lock "$DATA_DIR" || exit 75
 
@@ -20,15 +23,14 @@ mkdir -p "$BACKUPS_DIR"
 STAGING_DIR="$(mktemp -d "$BACKUPS_DIR/.pending.XXXXXXXX")"
 trap 'rm -rf -- "$STAGING_DIR"' EXIT
 
-for path in "$DATA_DIR" "$REPORTS_DIR" "$DATA_DIR"/history.db{,-wal,-shm}; do
-  [[ ! -L "$path" ]] || { echo "Enlace no permitido" >&2; exit 1; }
-done
 if [[ -f "$DATA_DIR/history.db" ]]; then
   edge_snapshot "$DATA_DIR/history.db" "$STAGING_DIR/history.db"
 fi
 
 if [[ -d "$REPORTS_DIR" ]]; then
-  tar -C "$REPORTS_DIR" -czf "$STAGING_DIR/reports.tar.gz" .
+  unexpected=$(find "$REPORTS_DIR" ! -type f ! -type d -print -quit)
+  [[ -z "$unexpected" ]] || { echo "Informe no regular" >&2; exit 1; }
+  tar --hard-dereference -C "$REPORTS_DIR" -czf "$STAGING_DIR/reports.tar.gz" .
 fi
 
 cat > "$STAGING_DIR/manifest.txt" <<MANIFEST

@@ -30,7 +30,11 @@ def copy_database(source: Path, target: Path) -> None:
 
 
 def restore(backup: Path, data: Path, reports: Path) -> None:
-    for path in (backup, data, reports, data / "history.db", data / "history.db-wal", data / "history.db-shm"):
+    for path in (
+        backup, data, reports, backup / "SHA256SUMS", backup / "history.db",
+        backup / "reports.tar.gz", data / "history.db", data / "history.db-wal",
+        data / "history.db-shm", data / "history.db-journal",
+    ):
         if path.is_symlink():
             raise ValueError("Enlace no permitido")
     with lock_file(data).open("rb") as lock:
@@ -112,6 +116,7 @@ def _restore_locked(backup: Path, data: Path, reports: Path) -> None:
                     owner = data.stat()
                     os.chown(state / "new.db", owner.st_uid, owner.st_gid)
                 if previous_db:
+                    target.chmod(0o600)
                     copy_database(state / "new.db", target)
                 else:
                     # Same filesystem; publish only the fully prepared file.
