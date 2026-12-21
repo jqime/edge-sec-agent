@@ -6,6 +6,8 @@ import sqlite3
 from contextlib import closing
 from unittest.mock import patch
 
+import pytest
+
 
 def _start_worker(path, pipe):
     os.environ["EDGE_DB_PATH"] = str(path)
@@ -37,8 +39,9 @@ def _start_worker(path, pipe):
         pipe.send(str(exc))
 
 
-def test_workers_can_start_when_wal_conversion_is_temporarily_busy(tmp_path):
-    path = tmp_path / "history.db"
+@pytest.mark.parametrize("attempt", range(4))
+def test_workers_can_start_when_wal_conversion_is_temporarily_busy(tmp_path, attempt):
+    path = tmp_path / f"history-{attempt}.db"
     ctx = multiprocessing.get_context("spawn")
     pipes = [ctx.Pipe() for _ in range(2)]
     workers = [ctx.Process(target=_start_worker, args=(path, child)) for _, child in pipes]
@@ -68,3 +71,26 @@ def test_workers_can_start_when_wal_conversion_is_temporarily_busy(tmp_path):
         for parent, child in pipes:
             parent.close()
             child.close()
+
+
+def test_busy_connection_is_closed_before_retry(tmp_path, monkeypatch):
+    from src import database
+
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "history.db"))
+    with closing(sqlite3.connect(database.DB_PATH)) as holder:
+        holder.execute("CREATE TABLE sample(value)")
+        holder.execute("BEGIN IMMEDIATE")
+        connect = sqlite3.connect
+        opened = []
+
+        def observe(*args, **kwargs):
+            if opened:
+                with pytest.raises(sqlite3.ProgrammingError):
+                    opened[0].execute("SELECT 1")
+                holder.rollback()
+            opened.append(connect(*args, **kwargs))
+            return opened[-1]
+
+        with patch.object(sqlite3, "connect", observe), closing(database._get_conn()) as conn:
+            assert len(opened) == 2
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
