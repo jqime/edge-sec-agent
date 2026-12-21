@@ -23,31 +23,26 @@ DB_PATH = os.environ.get(
 
 def _get_conn() -> sqlite3.Connection:
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
-    # SQLite can reject a concurrent journal-mode upgrade immediately, even
-    # with a busy handler. Give just this transition a bounded retry window.
-    conn = sqlite3.connect(DB_PATH, timeout=0)
-    conn.row_factory = sqlite3.Row
-    try:
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                conn.execute("PRAGMA journal_mode=WAL").fetchone()
-                break
-            except sqlite3.OperationalError as exc:
-                code = getattr(exc, "sqlite_errorcode", None)
-                busy = (
-                    str(exc) == "database is locked"
-                    if code is None
-                    else (code & 0xFF) == sqlite3.SQLITE_BUSY
-                )
-                if not busy or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.05)
-        conn.execute("PRAGMA busy_timeout=10000")
-    except sqlite3.Error:
-        conn.close()
-        raise
-    return conn
+    # Reopen after contention so a competing WAL conversion cannot leave stale state.
+    deadline = time.monotonic() + 10
+    while True:
+        conn = sqlite3.connect(DB_PATH, timeout=0)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL").fetchone()
+            conn.execute("PRAGMA busy_timeout=10000")
+            return conn
+        except sqlite3.Error as exc:
+            conn.close()
+            code = getattr(exc, "sqlite_errorcode", None)
+            busy = (
+                str(exc) == "database is locked"
+                if code is None
+                else (code & 0xFF) == sqlite3.SQLITE_BUSY
+            )
+            if not busy or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def _migrate_schema(conn: sqlite3.Connection) -> None:
@@ -73,6 +68,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
 def init_db() -> None:
     conn = _get_conn()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS metrics (
@@ -88,7 +84,6 @@ def init_db() -> None:
             )
             """
         )
-        conn.execute("BEGIN IMMEDIATE")
         _migrate_schema(conn)
         conn.commit()
         logger.info("Base de datos inicializada: %s", DB_PATH)
