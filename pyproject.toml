@@ -1,6 +1,6 @@
 [project]
 name = "edge-sec-agent"
-version = "1.4.1"
+version = "1.4.2"
 description = "Single-node Linux security monitoring and reporting for edge devices"
 requires-python = ">=3.10"
 

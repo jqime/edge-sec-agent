@@ -108,7 +108,9 @@ if ! id "$SERVICE_USER" >/dev/null 2>&1; then
   useradd --system --user-group --create-home --shell /usr/sbin/nologin "$SERVICE_USER"
 fi
 mkdir -p "$INSTALL_ROOT/app" "$INSTALL_ROOT/config"
-for name in data reports backups logs; do
+[[ ! -L "$INSTALL_ROOT/backups" ]] || die "backup symlink"
+install -d -m 0700 -o root -g root "$INSTALL_ROOT/backups"
+for name in data reports logs; do
   dir="$INSTALL_ROOT/$name"
   if [[ ! -d "$dir" ]]; then install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$dir"; fi
   runuser -u "$SERVICE_USER" -- test -w "$dir" || die "directorio inaccesible para $SERVICE_USER: $dir"
@@ -125,6 +127,7 @@ if [[ ! -x "$VENV_DIR/bin/python" ]]; then python3 -m venv "$VENV_DIR"; fi
 "$VENV_DIR/bin/python" -m pip --disable-pip-version-check install -q \
   -r "$APP_DIR/requirements.txt" -r "$APP_DIR/requirements-dev.txt"
 
+"$VENV_DIR/bin/python" -m pip check
 ENV_FILE="$INSTALL_ROOT/config/edge-sec-agent.env"
 if [[ ! -e "$ENV_FILE" ]]; then
   (umask 027; cat > "$ENV_FILE" <<ENV

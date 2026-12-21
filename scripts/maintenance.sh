@@ -18,3 +18,21 @@ edge_maintenance_lock() {
     return 1
   fi
 }
+
+edge_snapshot() {
+  python3 - "$1" "$2" <<'PYTHON'
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+source, destination = sys.argv[1:]
+with closing(sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True)) as src:
+    with closing(sqlite3.connect(destination)) as dst:
+        src.backup(dst)
+        dst.execute("PRAGMA journal_mode=DELETE")
+        ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
+        if ok.lower() != "ok":
+            raise SystemExit(f"SQLite integrity_check falló: {ok}")
+PYTHON
+}

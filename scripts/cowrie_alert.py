@@ -62,18 +62,23 @@ def process(log: Path, state: Path, window: int) -> int:
         for _ in range(1000):
             line = stream.readline(1024 * 1024 + 1)
             if len(line) > 1024 * 1024:
-                raise ValueError("Oversized log record")
+                while line and not line.endswith(b"\n"):
+                    line = stream.readline(65536)
+                if not line:
+                    break
+                position = stream.tell()
+                continue
             if not line.endswith(b"\n"):
                 break
             position = stream.tell()
             try:
                 event = json.loads(line)
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(event, dict) or str(event.get("eventid")) not in EVENTS:
                 continue
             ip = event.get("src_ip")
-            if not isinstance(ip, str) or not ip or len(ip.split()) != 1 or ip.strip() != ip:
+            if not isinstance(ip, str) or not ip or len(ip) > 64 or len(ip.split()) != 1 or ip.strip() != ip:
                 continue
             if ip in seen:
                 continue

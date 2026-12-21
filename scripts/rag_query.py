@@ -15,7 +15,6 @@ Variables de entorno:
     COWRIE_LOG       ruta al cowrie.json (default /opt/cowrie/.../cowrie.json)
     RAG_DB           ruta a la base SQLite (default /opt/edge-sec-agent-rag/cowrie_vec.db)
     OLLAMA_EMBED     modelo de embeddings (default nomic-embed-text)
-    RAG_LLM_MODEL    modelo de chat (default tinyllama:1.1b)
     RAG_TOP_K        nº de fragmentos semánticos (default 0 = solo digest, más rápido)
     RAG_LLM_MODEL    modelo de chat (default qwen2.5:1.5b)
     RAG_MAX_TOKENS   tope de tokens a generar (default 220; CPU ~1.3 tok/s)
@@ -36,7 +35,6 @@ import sqlite_vec
 
 _DEFAULT_COWRIE_LOG = "/opt/cowrie/cowrie-git/var/log/cowrie/cowrie.json"
 _DEFAULT_DB = "/opt/edge-sec-agent-rag/cowrie_vec.db"
-_EMBED_DIM = 768
 _INDEX_VERSION = 1
 _EVENT_LIMIT = 100
 _LOG_READ_LIMIT = 1024 * 1024
@@ -97,7 +95,7 @@ def read_events(path: str) -> list[dict]:
                     event = json.loads(line)
                     if isinstance(event, dict):
                         events.append(event)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
     except FileNotFoundError:
         sys.exit(f"[rag_query][ERROR] log no encontrado: {path}")
@@ -134,13 +132,21 @@ def cmd_ingest(_args: argparse.Namespace) -> None:
         pending = {event_to_text(event): event for event in events}
         for (content,) in db.execute("SELECT content FROM events"):
             pending.pop(content, None)
+        db.commit()
+        vectors = {text: sqlite_vec.serialize_float32(embed(text)) for text in pending}
+        if vectors:
+            db.execute("BEGIN IMMEDIATE")
+            ensure_schema(db)
+            # Another writer may have indexed the same events during inference.
+            for (content,) in db.execute("SELECT content FROM events"):
+                vectors.pop(content, None)
         indexed = 0
-        for text, event in pending.items():
-            vector = embed(text)
+        for text, vector in vectors.items():
+            event = pending[text]
             db.execute(
                 "INSERT INTO events(embedding, eventid, src_ip, ts, content) VALUES (?, ?, ?, ?, ?)",
                 (
-                    sqlite_vec.serialize_float32(vector),
+                    vector,
                     str(event.get("eventid", "")),
                     str(event.get("src_ip", "")),
                     str(event.get("timestamp", "")),
@@ -148,7 +154,8 @@ def cmd_ingest(_args: argparse.Namespace) -> None:
                 ),
             )
             indexed += 1
-        db.execute(f"PRAGMA user_version = {_INDEX_VERSION}")
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            db.execute(f"PRAGMA user_version = {_INDEX_VERSION}")
         db.commit()
     finally:
         db.close()
