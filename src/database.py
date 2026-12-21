@@ -22,7 +22,7 @@ DB_PATH = os.environ.get(
 
 
 def _get_conn() -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     # SQLite can reject a concurrent journal-mode upgrade immediately, even
     # with a busy handler. Give just this transition a bounded retry window.
     conn = sqlite3.connect(DB_PATH, timeout=0)
@@ -50,36 +50,23 @@ def _get_conn() -> sqlite3.Connection:
     return conn
 
 
-def _migrate_schema() -> None:
-    conn = _get_conn()
-    try:
-        cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='metrics'"
-        )
-        if not cursor.fetchone():
-            return
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    cursor = conn.execute("PRAGMA table_info(metrics)")
+    existing = {row[1] for row in cursor.fetchall()}
 
-        cursor = conn.execute("PRAGMA table_info(metrics)")
-        existing = {row[1] for row in cursor.fetchall()}
-
-        new_columns: dict[str, str] = {
-            "score": "INTEGER",
-            "ssh_failures": "INTEGER",
-            "open_ports": "TEXT",
-            "cpu_temp": "REAL",
-            "ram_percent": "REAL",
-            "cpu_usage": "REAL",
-            "banned_ips": "INTEGER DEFAULT 0",
-        }
-        for col, col_type in new_columns.items():
-            if col not in existing:
-                conn.execute(f"ALTER TABLE metrics ADD COLUMN {col} {col_type}")
-                logger.info("Columna añadida a metrics: %s %s", col, col_type)
-        conn.commit()
-    except sqlite3.Error as exc:
-        logger.error("Error en migración de schema: %s", exc)
-    finally:
-        conn.close()
+    new_columns: dict[str, str] = {
+        "score": "INTEGER",
+        "ssh_failures": "INTEGER",
+        "open_ports": "TEXT",
+        "cpu_temp": "REAL",
+        "ram_percent": "REAL",
+        "cpu_usage": "REAL",
+        "banned_ips": "INTEGER DEFAULT 0",
+    }
+    for col, col_type in new_columns.items():
+        if col not in existing:
+            conn.execute(f"ALTER TABLE metrics ADD COLUMN {col} {col_type}")
+            logger.info("Columna añadida a metrics: %s %s", col, col_type)
 
 
 @shared()
@@ -101,9 +88,9 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute("BEGIN IMMEDIATE")
+        _migrate_schema(conn)
         conn.commit()
-        _migrate_schema()
-        prune_old_metrics(days=30)
         logger.info("Base de datos inicializada: %s", DB_PATH)
     except sqlite3.Error as exc:
         logger.error("Error al inicializar la BD: %s", exc)
@@ -141,6 +128,8 @@ def insert_metric(
                 banned_ips,
             ),
         )
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute("DELETE FROM metrics WHERE timestamp < ?", (cutoff,))
         conn.commit()
     except sqlite3.Error as exc:
         logger.error("Error al insertar métrica: %s", exc)

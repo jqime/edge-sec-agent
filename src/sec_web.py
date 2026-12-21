@@ -270,18 +270,27 @@ def _honeypot_summary() -> dict[str, Any]:
         source_ips: set[str] = set()
         events = 0
         try:
-            with path.open("r", encoding="utf-8") as stream:
-                for line in stream:
+            with path.open("rb") as stream:
+                size = stream.seek(0, os.SEEK_END)
+                limit = 4 * 1024 * 1024
+                stream.seek(max(0, size - limit))
+                tail = stream.read(limit)
+                summary["truncated"] = size > limit
+                if size > limit:
+                    tail = tail.partition(b"\n")[2]
+                for line in tail.splitlines():
                     line = line.strip()
                     if not line:
                         continue
                     try:
                         event = json.loads(line)
-                    except json.JSONDecodeError:
+                    except (ValueError, RecursionError):
+                        continue
+                    if not isinstance(event, dict):
                         continue
                     events += 1
                     event_id = event.get("eventid")
-                    if event_id in counts:
+                    if isinstance(event_id, str) and event_id in counts:
                         counts[event_id] += 1
                     source_ip = event.get("src_ip")
                     if isinstance(source_ip, str) and source_ip:
@@ -508,7 +517,7 @@ def honeypot_summary() -> tuple[Response, int]:
 
 @app.route("/v1/chat/completions", methods=["POST"])
 def chat_completions() -> tuple[Response, int]:
-    """Endpoint compatible OpenAI — ejecuta sec-agent --security con el mensaje del usuario."""
+    """Endpoint compatible OpenAI — ejecuta sec-agent --security."""
     data = request.get_json(silent=True)
     if data is None:
         data = {}
@@ -524,11 +533,18 @@ def chat_completions() -> tuple[Response, int]:
             break
     if not isinstance(pregunta, str) or "\x00" in pregunta:
         return jsonify({"error": "invalid_content"}), 400
-    if not pregunta:
-        pregunta = "estado"
+    respuesta, status = _run_report()
+    return jsonify(
+        {
+            "choices": [{"message": {"role": "assistant", "content": respuesta}}],
+        }
+    ), status
+
+
+def _run_report() -> tuple[str, int]:
     try:
         result = subprocess.run(
-            [_SECURE_AGENT_SCRIPT, "--security", pregunta],
+            [_SECURE_AGENT_SCRIPT, "--security"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -543,13 +559,9 @@ def chat_completions() -> tuple[Response, int]:
     ) as e:
         if isinstance(e, subprocess.CalledProcessError) and e.returncode == 75:
             raise MaintenanceError("Datos en mantenimiento") from e
-        logger.error("Error executing sec-agent: %s", str(e))
-        respuesta = "Error ejecutando sec-agent"
-    return jsonify(
-        {
-            "choices": [{"message": {"role": "assistant", "content": respuesta}}],
-        }
-    ), 200
+        logger.error("Error executing sec-agent: %s", type(e).__name__)
+        return "Error ejecutando sec-agent", 504 if isinstance(e, subprocess.TimeoutExpired) else 502
+    return respuesta, 200
 
 
 @app.route("/ask", methods=["POST"])
@@ -557,7 +569,7 @@ def ask() -> tuple[Response, int]:
     """Endpoint legacy — responde con el informe de seguridad (sec-agent --security).
 
     El binario sec-agent no soporta consultas libres: la única modalidad
-    implementada es '--security'. La pregunta se conserva como contexto, pero
+    implementada es '--security'. Por compatibilidad se acepta la pregunta, pero
     la respuesta es siempre el informe de seguridad del sistema.
     """
     data = request.get_json(silent=True)
@@ -568,26 +580,8 @@ def ask() -> tuple[Response, int]:
     pregunta = data.get("pregunta", "")
     if not isinstance(pregunta, str) or "\x00" in pregunta:
         return jsonify({"error": "invalid_question"}), 400
-    try:
-        result = subprocess.run(
-            [_SECURE_AGENT_SCRIPT, "--security", pregunta],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=True,
-        )
-        respuesta = result.stdout.strip()
-    except (
-        FileNotFoundError,
-        subprocess.TimeoutExpired,
-        subprocess.CalledProcessError,
-        OSError,
-    ) as e:
-        if isinstance(e, subprocess.CalledProcessError) and e.returncode == 75:
-            raise MaintenanceError("Datos en mantenimiento") from e
-        logger.error("Error executing sec-agent: %s", str(e))
-        respuesta = "Error ejecutando sec-agent"
-    return jsonify({"respuesta": respuesta}), 200
+    respuesta, status = _run_report()
+    return jsonify({"respuesta": respuesta}), status
 
 
 @app.route("/")

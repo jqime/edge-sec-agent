@@ -283,3 +283,34 @@ class TestSecretsPath:
         monkeypatch.setenv("SECRETS_PATH", target)
         monkeypatch.setenv("EDGE_SECRETS_PATH", target)
         assert runpy.run_path(str(isolated_agent))["SECRETS_PATH"] == target
+
+
+def test_distinct_reports_and_redacted_secrets(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(agent, "REPORTS_DIR", str(tmp_path))
+    for save in (agent.save_report, agent.save_html_report):
+        assert save("first") != save("second")
+    config = tmp_path / "bad.env"
+    config.write_text("hidden-value\nhidden-value!=123\n")
+    monkeypatch.setenv("SECRETS_PATH", str(config))
+    runpy.run_path(agent.__file__)
+    assert "hidden-value" not in caplog.text
+
+
+def test_recent_ssh_file_only(tmp_path, monkeypatch):
+    log = tmp_path / "auth"
+    log.write_text("2020-01-01T10:00:00Z Failed password\n"
+                   + agent.datetime.now(agent.timezone.utc).isoformat() + " Bad password attempt\n")
+    monkeypatch.setenv("SSH_LOG_PATHS", str(log))
+    monkeypatch.setattr(agent, "dropbear_summary", lambda: None)
+    assert agent._ssh_sample() == (1, "files_15m")
+
+
+def test_tailscale_exemption_does_not_hide_wildcards(monkeypatch):
+    text = "LISTEN 0 1 100.64.0.1%tailscale0:40000 *:*"
+    monkeypatch.setattr(agent, "_run_command", lambda cmd: text)
+    monkeypatch.delenv("EDGE_TRUST_TAILSCALE_BINDS", raising=False)
+    assert agent._listener_ports()[1] == ["40000"]
+    monkeypatch.setenv("EDGE_TRUST_TAILSCALE_BINDS", "1")
+    assert agent._listener_ports() == (["40000"], [])
+    text += "\nLISTEN 0 1 *:40000 *:*"
+    assert agent._listener_ports()[1] == ["40000"]

@@ -278,7 +278,7 @@ class TestChatPaths:
         assert mock_run.called
         args = mock_run.call_args[0][0]
         _assert_real_script(args)
-        assert "--security" in args, "falta el flag --security"
+        assert args[1:] == ["--security"]
 
     @patch("subprocess.run")
     def test_ask_uses_real_script_path(self, mock_run, client):
@@ -293,7 +293,7 @@ class TestChatPaths:
         assert mock_run.called
         args = mock_run.call_args[0][0]
         _assert_real_script(args)
-        assert "--security" in args, "falta el flag --security"
+        assert args[1:] == ["--security"]
 
     @patch("subprocess.run")
     def test_chat_exception_returns_error_spanish(self, mock_run, client):
@@ -304,6 +304,7 @@ class TestChatPaths:
             json={"model": "tinyllama:1.1b", "prompt": "OK", "stream": False},
         )
         data = response.get_json()
+        assert response.status_code == 502
         assert "Error ejecutando sec-agent" in data["choices"][0]["message"]["content"]
 
     @patch("subprocess.run")
@@ -312,6 +313,7 @@ class TestChatPaths:
         mock_run.side_effect = subprocess.TimeoutExpired("sec-agent", 30)
         response = client.post("/ask", json={"pregunta": "estado"})
         data = response.get_json()
+        assert response.status_code == 504
         assert "Error ejecutando sec-agent" in data["respuesta"]
 
 

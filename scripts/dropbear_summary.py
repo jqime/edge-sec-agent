@@ -23,7 +23,6 @@ def collect() -> dict[str, int | float]:
             "--no-pager",
             "--output=cat",
             "--since=-15min",
-            "--lines=1000",
             "_SYSTEMD_UNIT=dropbear.service",
             "_COMM=dropbear",
         ],
