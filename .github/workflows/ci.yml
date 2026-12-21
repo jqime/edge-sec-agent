@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - main
+      - stable
       - chore/reconcile-agent-prompts
   pull_request:
     branches:
       - main
+      - stable
       - chore/reconcile-agent-prompts
   workflow_dispatch:
 
@@ -38,6 +40,10 @@ jobs:
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
         if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
 
+        pip check
+        pip install sqlite-vec==0.1.9 ollama==0.6.5
+        pip check
+
     - name: Lint con Ruff
       run: ruff check src/ tests/
 
@@ -50,14 +56,14 @@ jobs:
       run: mypy src/ --ignore-missing-imports
 
     - name: Tests con pytest
-      run: pytest tests/ -v --tb=short
+      run: pytest tests/ -v --tb=short --cov=src --cov-report=term-missing
 
     - name: Validar sintaxis con Compileall
       run: python -m compileall src/
 
     - name: Validar scripts Bash
       run: |
-        for file in scripts/*; do
+        for file in scripts/* mcp_tools/backup install.sh; do
           [ -f "$file" ] || continue
           first_line="$(head -n 1 "$file" || true)"
           if printf '%s' "$first_line" | grep -Eq 'bash|/bin/sh|/usr/bin/env bash|/usr/bin/env sh'; then

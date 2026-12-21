@@ -177,30 +177,22 @@ correctamente en la versión anterior.
 
 ### Ejecución manual y aceptación
 
-El [actualizador](../scripts/update_safe.sh) consulta `/v1/global/health` por
-defecto. Para aplicar manualmente la actualización con ese criterio, ejecuta el script desde una shell de administración.
-
-```bash
-sudo /opt/edge-sec-agent/app/current/scripts/update_safe.sh --channel stable
-```
-
-Si el nodo funciona deliberadamente sin Ollama, puedes elegir **en su lugar**
-una comprobación más limitada. Esta acepta el servicio con SQLite listo aunque
-fallen Ollama o los umbrales de recursos. La variable solo afecta a esta ejecución.
-
-```bash
-sudo env EDGE_HEALTH_URL=http://127.0.0.1:5000/readyz \
-  /opt/edge-sec-agent/app/current/scripts/update_safe.sh --channel stable
-```
+El [actualizador](../scripts/update_safe.sh) consulta /readyz por defecto.
+Fija EDGE_EXPECTED_SHA al commit completo validado y usa --channel stable.
+En instalaciones anteriores prepara primero una copia revisada del nuevo
+actualizador junto a maintenance.sh y src/maintenance.py. El anterior no cambia
+dependencias. Revisa las unidades locales antes de instalar cambios. Protege
+backups con propietario root y modo 0700 y excluye la ruta de Gunicorn.
+Conserva el entorno anterior y comprueba la restauración aislada antes de promover.
 
 1. Toma el bloqueo compartido de mantenimiento y un `update.lock` exclusivo
    sin espera. Rechaza cambios locales, comprueba el avance de la rama local
    de destino respecto al remoto y exige herramientas de validación.
 2. Usa el backup de la revisión anterior con el mismo descriptor compartido.
-   Después selecciona el candidato con `HEAD` desacoplado.
+   Después extrae el candidato en un directorio temporal.
 3. Ejecuta compilación, Ruff, mypy y pytest con la selección predeterminada.
    El límite predeterminado de 900 s se aplica a cada comando de validación.
-   Las dependencias y unidades instaladas se mantienen.
+   Si cambian los requisitos, prepara otro entorno, valida pip check y conserva el anterior como env.*.previous. Las unidades se revisan aparte.
 4. Reinicia el servicio y prueba la URL hasta cinco veces con `curl --fail` y
    cinco segundos por intento. Comprueba el estado HTTP sin interpretar el JSON.
 5. Tras la aceptación actualiza la rama y registra `previous_commit`, `commit`,
@@ -216,7 +208,7 @@ Un corte de corriente puede evitar que se ejecute el manejador.
 
 Mantén el acceso cerrado si el estado es incierto. Compara el SHA y la rama
 con lo registrado antes de empezar. Verifica los datos, el entorno Python,
-las unidades y las sondas por separado. El rollback cubre código. Si hace falta
+las unidades y las sondas por separado. El rollback cubre código y el cambio de entorno Python. Si hace falta
 recuperar datos, selecciona explícitamente una copia y revisa qué filas perderías.
 
 ### Programación opcional
@@ -275,3 +267,18 @@ Revisa el resultado del SHA concreto y compara los árboles antes de promover
 Un push a `stable` no dispara por sí solo este workflow. GitHub Actions no
 instala la revisión en el nodo. Los canales, las etiquetas publicadas y el
 commit en ejecución tienen ciclos distintos.
+
+### Comprobaciones de 1.4.2
+
+- ssh_logs_readable indica acceso directo a ficheros. ssh_source identifica el resumen
+  del journal o los ficheros con fecha reconocida (15 minutos). Sin fuente fiable,
+  un cero no demuestra ausencia de intentos.
+- EDGE_TRUST_TAILSCALE_BINDS=1 excluye del cálculo los enlaces exclusivos a
+  %tailscale0, incluso de otras aplicaciones. Dejar desactivado si no se confía
+  en todos esos enlaces. Un enlace comodín al mismo puerto mantiene la penalización.
+- El resumen Cowrie examina hasta 4 MiB recientes e indica truncated. Las alertas
+  saltan registros completos mayores de 1 MiB. No ejecutar pruebas de entrega en producción.
+- Registrar al inicio y tras 24 horas UTC el SHA, NRestarts, timers, errores, RAM,
+  temperatura, espacio libre, muestras nuevas, /readyz y /metrics. Comprobar copias
+  y restauración en otro directorio. Interrupciones o cambios reinician el periodo.
+  Mantener desactivado edge-sec-agent-update.timer.
