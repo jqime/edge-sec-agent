@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=edgesec
+UMask=0077
 Group=edgesec
 WorkingDirectory=/opt/edge-sec-agent/app/current
 EnvironmentFile=-/opt/edge-sec-agent/config/edge-sec-agent.env

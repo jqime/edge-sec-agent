@@ -89,6 +89,8 @@ def test_backup_and_restore_roundtrip(tmp_path: Path):
         check=False,
     )
     assert restore_result.returncode == 0, restore_result.stderr
+    assert db_path.stat().st_mode & 0o777 == 0o600
+    assert (reports_dir / "report.txt").stat().st_mode & 0o777 == 0o600
 
     con = sqlite3.connect(db_path)
     row = con.execute("SELECT score FROM metrics LIMIT 1").fetchone()
@@ -244,6 +246,17 @@ def test_update_restores_checkout_on_failure(tmp_path: Path, failure: str):
         assert restarts.read_text().splitlines() == [new_sha, old_sha]
     elif failure:
         assert not restarts.exists()
+
+
+def test_backup_refuses_linked_state_before_lock(tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    (tmp_path / "data").symlink_to(other)
+    proc = subprocess.run(
+        [_repo_root() / "scripts/backup_state.sh"],
+        env={**os.environ, "EDGE_INSTALL_ROOT": str(tmp_path)}, check=False,
+    )
+    assert proc.returncode and not list(other.iterdir())
 
 
 def test_corrupt_database_does_not_publish_backup(tmp_path):

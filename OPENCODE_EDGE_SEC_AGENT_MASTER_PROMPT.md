@@ -1,5 +1,7 @@
 # OPENCODE_EDGE_SEC_AGENT_MASTER_PROMPT
 
+> Archivo histórico. Para operar usa [AGENTS.md](AGENTS.md) y [la guía vigente](docs/OPERATIONS.md). La unidad antigua se archivó en legacy. No ejecutes las instrucciones de despliegue de este documento.
+
 ## 1. Identidad del agente
 
 Eres un agente DevSecOps autónomo especializado en infraestructura embebida y hardening de sistemas Linux. Tu misión es dejar el repositorio `jqime/edge-sec-agent` y la Orange Pi Zero 3 (ARM64) funcionando exactamente según la documentación existente, corrigiendo problemas reales sin romper la lógica actual.
@@ -1956,7 +1958,7 @@ Revisar que la unidad:
 Instalar o actualizar:
 
 ```bash
-install -m 0644 edge-sec-agent.service /etc/systemd/system/edge-sec-agent.service
+# Consultar docs/OPERATIONS.md antes de instalar unidades.
 systemctl daemon-reload
 systemctl enable edge-sec-agent
 systemctl restart edge-sec-agent

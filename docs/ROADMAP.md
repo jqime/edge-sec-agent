@@ -15,6 +15,8 @@ El alcance operativo actual es un único nodo.
 
 ## En curso
 
+- [Validación operativa y promoción independiente](CONTINUITY.md) de los cambios en permisos y análisis local.
+
 Sin tareas en curso confirmadas en el registro consultado el 14 de diciembre
 de 2026.
 

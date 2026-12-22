@@ -8,6 +8,7 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 User=root
+ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/edge-verify.py /opt/edge-sec-agent
 ExecStart=/opt/edge-sec-agent/app/current/scripts/apply_firewall.sh
 ExecStop=/opt/edge-sec-agent/app/current/scripts/apply_firewall.sh --remove
 
