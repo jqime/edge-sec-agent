@@ -94,6 +94,8 @@ daily averages over seven days without adding another measurement.
 
 ## Install on ARM64
 
+Use [systemd/](systemd/) for active units and [scripts/health_check.sh](scripts/health_check.sh) for read-only probes. The [legacy directory](legacy/) preserves older deployments for reference. Its root-based unit and historical health script do not describe the current service.
+
 The native installer targets Debian or DietPi with a running systemd, Git, trusted
 CA certificates and access to Git and package repositories. It checks for at least
 450,000 KiB of RAM and 2 GiB free on the target filesystem. These are installation

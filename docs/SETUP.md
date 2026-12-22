@@ -19,7 +19,7 @@ desde la cuenta del servicio. Una instalación correcta puede carecer de señale
 
 ## Elegir acceso y revisión
 
-El ejemplo coincide con el [README](../README.md#install-on-arm64) para un
+Para la versión de desarrollo espera la promoción independiente. Usa un clon verificado en una ruta exclusiva de root. El ejemplo coincide con el [README](../README.md#install-on-arm64) para un
 host con política de red propia. `--without-firewall` omite la instalación del
 firewall y conserva cualquier política existente. Si prefieres las
 [reglas incluidas](OPERATIONS.md#firewall-ipv4--ipv6), confirma antes el acceso
@@ -38,7 +38,7 @@ desde un clon no requiere root. El canal se vuelve a resolver al aplicar el
 cambio. El instalador comprueba el SHA de su nuevo clon antes de continuar.
 
 ```bash
-sudo ./install.sh --channel stable --without-firewall
+sudo env EDGE_EXPECTED_SHA="$(git rev-parse HEAD)" ./install.sh --channel stable --without-firewall
 systemctl is-active edge-sec-agent edge-sec-agent-health.timer edge-sec-agent-backup.timer edge-sec-agent-sample.timer
 curl -fsS --max-time 5 http://127.0.0.1:5000/livez
 curl -fsS --max-time 10 http://127.0.0.1:5000/readyz
@@ -51,9 +51,7 @@ El instalador conserva la configuración y rechaza unidades locales diferentes.
 Puede haber creado paquetes, cuentas o directorios antes de detectar un conflicto.
 
 Las unidades de referencia están en [systemd/](../systemd/). Para instalaciones
-antiguas con el repositorio en `/opt/edge-sec-agent`, el instalador contempla
-enlaces de compatibilidad para `app/current` y `app/venv`. Comprueba los
-destinos efectivos. Para otro SHA sigue el [procedimiento de actualización](OPERATIONS.md#actualización-automática-segura-opt-in).
+antiguas con el repositorio en `/opt/edge-sec-agent`, el instalador rechaza el checkout heredado. Sigue la [migración desde fuentes verificadas](OPERATIONS.md#integridad-de-la-instalación). Para otro SHA sigue el [procedimiento de actualización](OPERATIONS.md#actualización-automática-segura-opt-in).
 
 ## Configuración del operador
 
@@ -63,7 +61,7 @@ destinos efectivos. Para otro SHA sigue el [procedimiento de actualización](OPE
 | HTTPS con Nginx nativo | Certificado, clave privada y archivo de Basic Auth indicados en [la configuración de referencia](../nginx_agent.conf). Comprueba configuración y autenticación antes de dar acceso remoto. |
 | Proxy de demostración con Compose | Define `BASIC_AUTH_PASS` en la shell del operador mediante entrada oculta o un gestor de secretos. Compose lo entrega como secreto al proxy. El arranque del proxy exige un valor y aplica ese valor también a un volumen SSL existente. Revisa la publicación del puerto 9443 antes de usarlo en una red compartida. |
 | Alertas de Cowrie | Si activas el notificador, facilita `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en un fichero privado legible por el usuario del servicio y configura `SECRETS_PATH` en [la unidad del notificador](HONEYPOT.md). Con credenciales ausentes el notificador termina con error antes de consumir eventos. |
-| IA local | El [RAG](RAG.md) requiere Ollama y sus modelos. Sin Ollama el informe local sigue disponible y la salud global puede devolver 503. |
+| IA local | El [CLI Cowrie](RAG.md) admite `ask --local`. La inferencia requiere Ollama y sus modelos. Sin Ollama el informe local sigue disponible y la salud global puede devolver 503. |
 
 Mantén las credenciales fuera del checkout y de los argumentos de comandos. La simulación comprueba los requisitos del agente y del modo elegido. El aprovisionamiento de Tailscale, Nginx, Fail2Ban, Cowrie y Ollama es independiente.
 

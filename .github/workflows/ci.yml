@@ -120,7 +120,7 @@ jobs:
           done
           sudo -u edgesec test -w /srv/edge-sec-agent/data
           test "$(sudo stat -c '%U:%a' /srv/edge-sec-agent/backups)" = root:700
-          curl -fsS http://127.0.0.1:5000/readyz
+          scripts/health_check.sh
         done
         sudo systemctl start edge-sec-agent-backup.service
         sudo systemctl start edge-sec-agent-sample.service
