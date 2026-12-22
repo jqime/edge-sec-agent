@@ -131,6 +131,15 @@ The core service requires no application token. The installer writes
 existing configuration. Repeating the installer requires a clean checkout at
 the selected revision. [Setup and operator inputs](docs/SETUP.md)
 
+## Operating profiles
+
+| Profile | Acceptance evidence |
+|---|---|
+| Intermittent | Check each powered session separately. Verify automatic startup, time sync, samples, readable backups and health after connectivity returns. Record planned shutdowns and investigate unexplained gaps. |
+| Continuous | Observe the same boot, service and revision for at least 24 hours. Track resources, storage, failed jobs and gaps. **Pending on hardware.** |
+
+Shut Linux down before disconnecting power. Losing the router can interrupt remote access while sampling continues locally. Keep backups off the card and schedule maintenance only with reliable power. See [operating checks and power loss](docs/OPERATIONS.md#perfiles-de-funcionamiento).
+
 ## Health and observability
 
 | Endpoint | What the response tells you |
@@ -202,7 +211,7 @@ of Ollama. Changed requirements trigger a separate virtual environment. On failu
 the updater attempts to restore the previous checkout and Python environment. Review the [acceptance probe and timer settings](docs/OPERATIONS.md#actualización-automática-segura-opt-in)
 before enabling unattended updates.
 
-The development branch requires a [trusted migration](docs/OPERATIONS.md#integridad-de-la-instalación) for older layouts. Never run privileged scripts from service-writable paths. The [v1.3.0 release](https://github.com/jqime/edge-sec-agent/releases/tag/v1.3.0)
+Version 1.5.0 requires a [trusted migration](docs/OPERATIONS.md#integridad-de-la-instalación) for older layouts. Never run privileged scripts from service-writable paths. The [v1.3.0 release](https://github.com/jqime/edge-sec-agent/releases/tag/v1.3.0)
 predates the cooperative maintenance lock and staged restore. Match recovery
 instructions to the installed commit.
 

@@ -7,7 +7,7 @@ antes de sacar conclusiones sobre un equipo concreto.
 
 ## Integridad de la instalación
 
-Aplicable a la rama de desarrollo tras promoción. Antes de ejecutar cualquier script privilegiado, usa una copia nueva en un directorio exclusivo de root, verifica el remoto, el SHA aprobado y la integridad del checkout desde esa copia. Revisa con `namei -l` los padres de la instalación, del verificador, del origen local si existe y de las unidades. Comprueba ACL y permisos efectivos. Usa Python del sistema.
+Aplicable a la versión 1.5.0 tras promoción. Antes de ejecutar cualquier script privilegiado, usa una copia nueva en un directorio exclusivo de root, verifica el remoto, el SHA aprobado y la integridad del checkout desde esa copia. Revisa con `namei -l` los padres de la instalación, del verificador, del origen local si existe y de las unidades. Comprueba ACL y permisos efectivos. Usa Python del sistema.
 
 ```bash
 sudo /usr/bin/python3 -I /usr/local/libexec/edge-verify.py /opt/edge-sec-agent
@@ -295,7 +295,48 @@ commit en ejecución tienen ciclos distintos.
   en todos esos enlaces. Un enlace comodín al mismo puerto mantiene la penalización.
 - El resumen Cowrie examina hasta 4 MiB recientes e indica truncated. Las alertas
   saltan registros completos mayores de 1 MiB. No ejecutar pruebas de entrega en producción.
-- Registrar al inicio y tras 24 horas UTC el SHA, NRestarts, timers, errores, RAM,
-  temperatura, espacio libre, muestras nuevas, /readyz y /metrics. Comprobar copias
-  y restauración en otro directorio. Interrupciones o cambios reinician el periodo.
-  Mantener desactivado edge-sec-agent-update.timer.
+- Aplicar los criterios del perfil elegido. Mantener desactivado `edge-sec-agent-update.timer`.
+
+## Perfiles de funcionamiento
+
+### Uso intermitente
+
+Evalúa por separado cada intervalo encendido. Anota fuera de Git la hora UTC prevista del apagado, su confirmación, el identificador de arranque, la revisión y las primeras y últimas muestras. Si falta confirmación, registra el intervalo como de causa desconocida. Perder la conexión con el router por sí solo no demuestra un apagado.
+
+1. Comprueba arranque automático, identidad y directorio del proceso, timers habilitados y sus resultados. Contrasta el diario con el tiempo monotónico. Un contador NRestarts a cero no excluye reinicios manuales ni cambios de arranque.
+2. Verifica la hora sincronizada antes de interpretar periodos, podas o copias. Separa las filas anteriores al ajuste del reloj. El muestreo se programa a los tres minutos del arranque y cada quince minutos con una precisión configurada de 15 s. Investiga retrasos, huecos, duplicados o saltos de reloj con el diario de la unidad. Las consultas de informes pueden crear filas adicionales.
+3. Exige sondas locales correctas, SQLite íntegro y ausencia de reinicios o fallos persistentes. Para cada hora de actividad comprueba el resultado de la copia y su contenido. Una sesión corta puede terminar antes de la primera copia. El timer persistente puede recuperar un disparo vencido, sin reconstruir todas las horas apagadas.
+4. Si falla la red, compara las muestras locales con el momento de recuperación del enlace. Al volver, comprueba sincronización, acceso autenticado y ejecución posterior de los timers. Registra por separado una recuperación al arrancar y una reconexión en caliente.
+5. Registra fallos transitorios y confirma el siguiente ciclo correcto. El resumen de autenticación caduca a los cinco minutos. Ante datos ausentes revisa `ssh_source`. El emisor Cowrie configura un timeout de diez segundos y puede reintentar en la siguiente ejecución. Comprueba el cursor para detectar retrasos o duplicados.
+
+### Funcionamiento continuo
+
+**Prueba de 24 horas consecutivas no realizada.** Es opcional para el uso intermitente y necesaria para acreditar el perfil continuo. Elige un periodo de al menos 86 400 segundos monotónicos con el mismo arranque, proceso y SHA. Un reinicio o cambio de revisión inicia otro periodo. No sumes sesiones. Conserva evidencias periódicas fuera de la placa para poder identificar interrupciones aunque el journal sea volátil.
+
+Comprueba al inicio, periódicamente y al final los intervalos, errores, RAM, CPU, temperatura, tareas, espacio, latencia y sondas locales y remotas. Contrasta los incrementos de CPUUsageNSec con el tiempo transcurrido y observa MemoryCurrent, MemoryPeak y TasksCurrent. Investiga tendencias crecientes, procesos huérfanos y trabajos que excedan su intervalo. Los contadores HTTP son por worker. Un día correcto no garantiza disponibilidad futura.
+
+### Comprobaciones comunes
+
+```bash
+date -u
+cat /proc/sys/kernel/random/boot_id /proc/uptime
+journalctl --list-boots
+systemctl show edge-sec-agent -p MainPID -p ActiveEnterTimestampMonotonic -p NRestarts -p CPUUsageNSec -p MemoryCurrent -p MemoryPeak -p TasksCurrent
+systemctl list-timers --all 'edge-sec-agent-*'
+journalctl -b -u edge-sec-agent-sample -u edge-sec-agent-backup -o short-monotonic --no-pager
+df -h /opt
+```
+
+Conserva el journal en privado. Comprueba SQLite bajo bloqueo compartido sin marcador de recuperación. No fuerces un checkpoint durante la observación.
+
+El watchdog consulta `/livez`. Si Ollama está caído, `/v1/global/health` puede devolver 503 mientras `/readyz`, métricas y muestreo funcionan. La consulta de modelos tiene un timeout de 1,5 s y caché de 15 s por worker. Tras recuperar Ollama espera la renovación de la caché. No reinicies la API por una degradación aislada de la IA.
+
+### MicroSD, crecimiento y cortes de alimentación
+
+- Cada inserción elimina filas de más de 30 días según UTC. Eliminar filas no garantiza reducir el fichero físico. Vigila por separado la base, WAL, SHM y espacio libre. Investiga lectores prolongados si el WAL crece. Evita compactaciones periódicas sin necesidad.
+- El muestreo JSON evita generar informes. Los informes manuales se acumulan y cada copia vuelve a comprimirlos. La rotación predeterminada de copias conserva al menos 14 días completos. Revisa los límites de journald y la rotación de los logs de cada servicio. El agente no impone una cuota conjunta.
+- Si apagar el router corta la alimentación, completa antes el apagado ordenado de Linux. Para uso permanente considera alimentación respaldada y almacenamiento de alta resistencia. Vigila errores MMC, E/S, ext4 y montajes en solo lectura. Una advertencia de configuración al iniciar requiere seguimiento aunque el montaje posterior funcione.
+- Tras una interrupción conserva el conjunto SQLite y su [WAL](https://sqlite.org/wal.html). No separes la base de las transacciones pendientes ni elimines el WAL manualmente. Verifica integridad y últimos registros antes de reanudar escrituras. La prueba de salida abrupta del proceso no reproduce la pérdida eléctrica del controlador de la tarjeta.
+- Una copia interrumpida puede dejar un directorio `.pending.*`. Exclúyelo de la recuperación y verifica el último paquete completo fuera de la tarjeta. Un apagado durante la actualización puede impedir el rollback automático. Con alimentación estable, contrasta checkout, entorno Python, unidades y metadatos antes de arrancar. Si existe `.edge-restore`, sigue el [runbook](RECOVERY_RUNBOOK.md).
+
+Ambos perfiles requieren un origen de código confiable, permisos verificados, copia externa restaurable y reversión ensayada. No detengas ni reinicies la unidad de firewall durante el cambio de árbol. Revisa antes su ExecStop y protege las rutas que pueda ejecutar.
