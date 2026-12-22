@@ -1,10 +1,16 @@
 # Continuidad · 22 diciembre 2026
 
-El punto de partida fue main `4e80d36` y stable `59de064`, árbol `6817a1c`. CI de ambos correcta. Consulta el [historial de acciones](https://github.com/jqime/edge-sec-agent/actions) para identificar la revisión posterior. El paquete de desarrollo 1.5.0.dev0 requiere migración de permisos y un índice Cowrie nuevo. La observación de 1.4.2 queda separada de esta rama.
+El [PR #45](https://github.com/jqime/edge-sec-agent/pull/45) dejó main en `f66bb92`. La preparación de 1.5.0 parte de ese commit. La referencia de producción observada es 1.4.2 (`59de064`). Consulta [Actions](https://github.com/jqime/edge-sec-agent/actions) para verificar el SHA posterior. Preparar una versión en main no cambia el nodo.
 
-El 22 de diciembre cambió el arranque observado y se detectó un hueco superior a nueve horas entre muestras. El reloj civil y el tiempo monotónico difieren. No hay evidencia continua de 24 h. Investigar la sincronización de hora y conservar la observación sin intervenir en el nodo.
+## Evidencia por perfil
 
-1. Revalidar la misma revisión y arranque tras 24 h. Guardar identificadores, horas UTC, tiempos monotónicos, reinicios, errores, gaps de muestras, estado de timers y comprobantes de copias fuera de Git. Una lectura puntual no prueba disponibilidad continua.
-2. Ensayar la [migración](OPERATIONS.md#integridad-de-la-instalación) en otro host. Revisar propiedad de todos los padres, configuración y tareas privilegiadas. Comparar contenido de la restauración, permisos efectivos, versión, sondas y rollback.
-3. Elegir el SHA de main con CI completa y comprobar su árbol contra el candidato ensayado. Proponer un PR de promoción independiente. Verificar de nuevo CI en stable y ensayar el SHA resultante antes de autorizar una ventana. No reutilizar tags.
-4. Pendientes de medición en placa aislada quedan la latencia del verificador, el coste del índice al crecer y la evaluación de embeddings reales. La evidencia de octubre y diciembre anterior está en [arquitectura](ARCHITECTURE.md) y [RAG](RAG.md).
+- **Intermitente, 1.4.2.** Dos ventanas observadas en encendidos diferentes mostraron cadencia de 15 minutos con hasta 10 s adicionales. Solo se conserva el journal del último arranque. Se verificaron inicio automático, ajuste NTP, recuperación del colector de autenticación en el siguiente ciclo, sondas, muestreo y copias. El intervalo nocturno es compatible con un apagado previsto, sin confirmación de la causa. El acceso tras el arranque funcionó. Queda por observar una pérdida y recuperación de red en caliente.
+- **Continuo.** Prueba de 24 horas no realizada. Sigue pendiente para acreditar 24/7. No bloquea el uso intermitente. Aplica los [criterios de operación](OPERATIONS.md#perfiles-de-funcionamiento) al SHA instalado.
+- **Almacenamiento.** Un aviso de configuración MMC precedió a la inicialización de la tarjeta y al montaje en escritura. Sin errores de E/S ni de ext4 identificados en el arranque disponible. Vigilar recurrencia. La recuperación de WAL tras salida abrupta del escritor se ensaya en Linux aislado. No se ha probado un corte eléctrico en hardware.
+
+## Antes de promover y desplegar
+
+1. Confirmar CI de ambas arquitecturas y comparar el árbol probado con el de main. Proponer promoción independiente a stable. Verificar CI y ensayar el SHA resultante antes de desplegar o etiquetar.
+2. Mantener el actualizador heredado desactivado. La [migración de permisos](OPERATIONS.md#integridad-de-la-instalación) se ensayó en ARM64 emulado con datos sintéticos. Falta aplicarla en hardware. Proteger las rutas de backup, watchdog, actualización y firewall, incluidas sus configuraciones. Conservar la variante instalada del colector, identificada en `51ab242`, tras revisión.
+3. En una ventana con alimentación estable, refrescar la copia externa tras pausar escritores. Se verificó la restauración aislada de SQLite, informes y ajustes permitidos. Mantener fuera de Git las evidencias privadas y la custodia de credenciales. Confirmar recuperación del perfil de cifrado y acceso de contingencia. Preparar rollback desde fuentes verificadas sin reactivar rutas inseguras.
+4. Tras la migración verificar permisos efectivos, sondas y primera muestra y copia. Observar el próximo encendido previsto. Quedan pendientes en placa la latencia del verificador, el crecimiento del índice Cowrie y embeddings reales. Para el esquema 2 usar un índice nuevo y conservar el anterior fuera de línea.

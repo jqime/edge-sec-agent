@@ -3,10 +3,36 @@
 import multiprocessing
 import os
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from unittest.mock import patch
 
 import pytest
+
+
+def test_reopen_after_writer_exits_with_uncommitted_transaction(tmp_path):
+    path = tmp_path / "history.db"
+    env = {**os.environ, "EDGE_DB_PATH": str(path), "EDGE_DATA_DIR": str(tmp_path)}
+    # Keep one connection open so the last close cannot checkpoint the committed row.
+    writer = """
+import os
+from src import database
+
+db = database._get_conn()
+database.insert_metric(score=72)
+db.execute("BEGIN IMMEDIATE")
+db.execute("UPDATE metrics SET score=0")
+os._exit(17)
+"""
+    proc = subprocess.run([sys.executable, "-c", writer], env=env, timeout=20, check=False)
+    assert proc.returncode == 17
+    assert (tmp_path / "history.db-wal").stat().st_size > 32
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert db.execute("SELECT score FROM metrics").fetchall() == [(72,)]
+        db.execute("BEGIN IMMEDIATE")
+        db.rollback()
 
 
 def _start_worker(path, pipe):
