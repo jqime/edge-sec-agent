@@ -5,7 +5,12 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY src/ src/
+COPY scripts/sec-agent scripts/sec-agent
+COPY wsgi.py pyproject.toml ./
+RUN chmod 755 scripts/sec-agent && mkdir data reports && chown 65534:65534 data reports
+ENV HOME=/tmp
+USER 65534:65534
 
 EXPOSE 5000
 

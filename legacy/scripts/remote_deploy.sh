@@ -86,7 +86,7 @@ pkill -f "gunicorn.*wsgi:app" 2>/dev/null || true
 sleep 1
 
 # Instalar servicio systemd para Gunicorn
-cp "$REPO_DIR/edge-sec-agent.service" /etc/systemd/system/edge-sec-agent.service
+cp "$REPO_DIR/legacy/edge-sec-agent.service" /etc/systemd/system/edge-sec-agent.service
 systemctl daemon-reload
 systemctl enable edge-sec-agent
 systemctl restart edge-sec-agent

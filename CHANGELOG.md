@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5.0] - 2026-12-22
+
+- Guard privileged jobs from outside the checkout. Require administrator-owned code and private state. Legacy installs require offline migration.
+- Bound report requests to 64 KiB, run the container unprivileged and publish Compose on loopback.
+- Classify Cowrie questions separately from exact counts. Preserve old indexes offline and ingest into a new version 2 database.
+- Move the obsolete root unit and health script to legacy. Probe liveness and readiness without recording a sample.
+- Add a synthetic demo and verification record.
+- Separate intermittent operation from the pending 24-hour continuous test. Check WAL recovery after abrupt writer exit in isolation.
+
 ## [1.4.2]
 
 - Stage dependencies, test the candidate before switching and probe readiness.

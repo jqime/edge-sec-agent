@@ -340,6 +340,22 @@ def test_chat_integration_runs_real_agent(client, tmp_path, monkeypatch):
 # ── Bootstrap validation ──────────────────────────────────────────────────
 
 
+def test_untrusted_build_label(client, monkeypatch):
+    monkeypatch.setenv("EDGE_GIT_COMMIT", 'bad"}\nforged_metric 1')
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "forged_metric" not in response.text
+    assert 'commit="unknown"' in response.text
+
+
+def test_oversized_report_requests():
+    from src.sec_web import app
+
+    for route in ("/ask", "/v1/chat/completions"):
+        response = app.test_client().post(route, json={"input": "x" * 65536})
+        assert response.status_code == 413
+
+
 def test_bootstrap_no_ls_route():
     """Comprueba que el script bootstrap no usa 'git ls-route' (comando inexistente)."""
     with (Path(__file__).resolve().parents[1] / "scripts/bootstrap_debian_arm64.sh").open() as f:

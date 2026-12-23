@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Edge Security Agent API
   description: API del nodo. El proxy Nginx de referencia exige Basic Auth sobre HTTPS. Las llamadas directas al backend de loopback omiten el proxy.
-  version: 1.4.2
+  version: 1.5.0
 paths:
   /:
     get:
@@ -161,7 +161,7 @@ paths:
                       type: string
   /v1/chat/completions:
     post:
-      summary: Chat/Completions
+      summary: Informe local fijo con envoltorio de chat, sin inferencia
       description: Ejecuta el agente de seguridad y devuelve el informe resultante en formato compatible con OpenAI.
       requestBody:
         required: true
@@ -189,6 +189,8 @@ paths:
           description: Acceso a datos bloqueado por mantenimiento.
         '502':
           description: Fallo al generar el informe.
+        '413':
+          description: Cuerpo mayor de 64 KiB.
         '504':
           description: Tiempo de espera agotado.
         '400':
@@ -230,6 +232,8 @@ paths:
           description: Acceso a datos bloqueado por mantenimiento.
         '502':
           description: Fallo al generar el informe.
+        '413':
+          description: Cuerpo mayor de 64 KiB.
         '504':
           description: Tiempo de espera agotado.
         '400':

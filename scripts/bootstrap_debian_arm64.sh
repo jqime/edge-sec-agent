@@ -51,6 +51,8 @@ while [[ ! -e "$parent" ]]; do parent=$(dirname -- "$parent"); done
 free_kib=$(df -Pk -- "$parent" | awk 'NR==2 {print $4}')
 (( free_kib >= 2097152 )) || die "se requieren 2 GiB de espacio libre"
 
+guard="$(dirname "${BASH_SOURCE[0]}")/verify_install.py"
+/usr/bin/python3 -I "$guard" "$INSTALL_ROOT"
 command -v git >/dev/null || die "instale git y ca-certificates para consultar el canal"
 git check-ref-format "refs/heads/$CHANNEL" >/dev/null || die "canal inválido"
 # Accept both annotated and lightweight tags. Prefer a branch of the same name.
@@ -60,21 +62,15 @@ refs=$(GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code -- "$REPO_URL" \
 expected=$(awk -v c="$CHANNEL" '$2=="refs/heads/"c {branch=$1}
   $2=="refs/tags/"c {tag=$1} $2=="refs/tags/"c"^{}" {peeled=$1}
   END {print branch ? branch : (peeled ? peeled : tag)}' <<<"$refs")
+[[ -z "${EDGE_EXPECTED_SHA:-}" || "$expected" == "$EDGE_EXPECTED_SHA" ]] || die "SHA inesperado"
 [[ -n "$expected" ]] || die "no se pudo resolver el canal"
 
 APP_DIR="$INSTALL_ROOT/app/current"
 VENV_DIR="$INSTALL_ROOT/app/venv"
-legacy=0
-if [[ -d "$INSTALL_ROOT/.git" ]]; then
-  [[ ! -e "$APP_DIR" || "$APP_DIR" -ef "$INSTALL_ROOT" ]] || die "dos checkouts en el mismo destino"
-  legacy=1
-  APP_DIR="$INSTALL_ROOT"
-  VENV_DIR="$INSTALL_ROOT/venv"
-fi
 existing=0
 if [[ -d "$APP_DIR/.git" ]]; then
   existing=1
-  git_app=(git --no-optional-locks -c "safe.directory=$APP_DIR" -C "$APP_DIR")
+  git_app=(git --no-optional-locks -C "$APP_DIR")
   current=$("${git_app[@]}" rev-parse HEAD)
   [[ "$current" == "$expected" ]] || die "revisión instalada distinta; use scripts/update_safe.sh para actualizar"
   [[ -z "$("${git_app[@]}" status --porcelain)" ]] || die "el checkout instalado tiene cambios locales"
@@ -112,17 +108,14 @@ mkdir -p "$INSTALL_ROOT/app" "$INSTALL_ROOT/config"
 install -d -m 0700 -o root -g root "$INSTALL_ROOT/backups"
 for name in data reports logs; do
   dir="$INSTALL_ROOT/$name"
-  if [[ ! -d "$dir" ]]; then install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$dir"; fi
+  if [[ ! -d "$dir" ]]; then install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$dir"; fi
   runuser -u "$SERVICE_USER" -- test -w "$dir" || die "directorio inaccesible para $SERVICE_USER: $dir"
 done
 if (( ! existing )); then
-  git clone --branch "$CHANNEL" -- "$REPO_URL" "$APP_DIR"
+  git clone --no-local --branch "$CHANNEL" -- "$REPO_URL" "$APP_DIR"
   [[ "$(git -C "$APP_DIR" rev-parse HEAD)" == "$expected" ]] || die "el canal cambió durante la instalación"
 fi
-if (( legacy )); then
-  [[ -e "$INSTALL_ROOT/app/current" ]] || ln -s "$APP_DIR" "$INSTALL_ROOT/app/current"
-  [[ -L "$INSTALL_ROOT/app/venv" || -e "$INSTALL_ROOT/app/venv" ]] || ln -s "$VENV_DIR" "$INSTALL_ROOT/app/venv"
-fi
+/usr/bin/python3 -I "$guard" "$INSTALL_ROOT"
 if [[ ! -x "$VENV_DIR/bin/python" ]]; then python3 -m venv "$VENV_DIR"; fi
 "$VENV_DIR/bin/python" -m pip --disable-pip-version-check install -q \
   -r "$APP_DIR/requirements.txt" -r "$APP_DIR/requirements-dev.txt"
@@ -143,6 +136,8 @@ ENV
   chown "root:$SERVICE_USER" "$ENV_FILE"
 fi
 
+/usr/bin/python3 -I "$guard" "$INSTALL_ROOT"
+install -D -m 0755 "$guard" /usr/local/libexec/edge-verify.py
 units=(edge-sec-agent.service edge-sec-agent-{health,backup,sample,update}.{service,timer})
 if (( FIREWALL )); then units+=(edge-firewall.service); fi
 staged=$(mktemp -d)
@@ -168,7 +163,7 @@ curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 
   http://127.0.0.1:5000/readyz >/dev/null || die "SQLite no está preparado; revise edge-sec-agent.service"
 metadata="$INSTALL_ROOT/data/last_update.json"
 if [[ ! -e "$metadata" ]]; then
-  tmp=$(mktemp "$INSTALL_ROOT/data/.bootstrap.XXXXXXXX")
+  tmp=$(mktemp "$INSTALL_ROOT/.bootstrap.XXXXXXXX")
   python3 - "$CHANNEL" "$expected" > "$tmp" <<'PY'
 import json, sys
 from datetime import datetime, timezone

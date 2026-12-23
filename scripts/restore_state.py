@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from contextlib import closing
@@ -29,6 +30,13 @@ def copy_database(source: Path, target: Path) -> None:
 
 
 def restore(backup: Path, data: Path, reports: Path) -> None:
+    for path in (
+        backup, data, reports, backup / "SHA256SUMS", backup / "history.db",
+        backup / "reports.tar.gz", data / "history.db", data / "history.db-wal",
+        data / "history.db-shm", data / "history.db-journal",
+    ):
+        if path.is_symlink():
+            raise ValueError("Enlace no permitido")
     with lock_file(data).open("rb") as lock:
         deadline = time.monotonic() + 5
         while True:
@@ -76,7 +84,18 @@ def _restore_locked(backup: Path, data: Path, reports: Path) -> None:
                 subprocess.run(["cp", "-a", "--", reports, staged], check=True)
             else:
                 staged.mkdir()
-            subprocess.run(["tar", "-xzf", archive, "-C", staged], check=True)
+            with tarfile.open(archive, "r:gz") as tar:
+                for item in tar:
+                    if not (item.isfile() or item.isdir()) or Path(item.name).is_absolute() or ".." in Path(item.name).parts:
+                        raise ValueError("Entrada de informe inválida")
+            subprocess.run(["tar", "--no-same-owner", "--no-same-permissions", "-xzf", archive, "-C", staged], check=True)
+            owner = reports.stat() if reports.exists() else data.stat()
+            for path in [staged, *staged.rglob("*")]:
+                if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                    raise ValueError("Informe inválido")
+                path.chmod(0o700 if path.is_dir() else 0o600)
+                if os.geteuid() == 0:
+                    os.chown(path, owner.st_uid, owner.st_gid)
 
         previous_db = target.exists()
         previous_reports = reports.exists()
@@ -93,7 +112,11 @@ def _restore_locked(backup: Path, data: Path, reports: Path) -> None:
                     reports.rename(report_work / "previous")
                 (report_work / "new").rename(reports)
             if source.exists():
+                if os.geteuid() == 0:
+                    owner = data.stat()
+                    os.chown(state / "new.db", owner.st_uid, owner.st_gid)
                 if previous_db:
+                    target.chmod(0o600)
                     copy_database(state / "new.db", target)
                 else:
                     # Same filesystem; publish only the fully prepared file.
@@ -119,9 +142,9 @@ def _restore_locked(backup: Path, data: Path, reports: Path) -> None:
 
 
 if __name__ == "__main__":
-    backup, data, reports = (Path(arg).resolve() for arg in sys.argv[1:])
+    backup, data, reports = (Path(arg).absolute() for arg in sys.argv[1:])
     try:
         restore(backup, data, reports)
-    except (MaintenanceError, OSError, sqlite3.Error, ValueError, subprocess.SubprocessError) as exc:
+    except (MaintenanceError, OSError, sqlite3.Error, tarfile.TarError, ValueError, subprocess.SubprocessError) as exc:
         sys.exit(f"Restauración no completada: {exc}")
     print(f"Restore completado desde {backup}")

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 if [[ $# -lt 1 ]]; then
   echo "Uso: $0 /ruta/backup-dir" >&2

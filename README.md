@@ -2,7 +2,17 @@
 
 [![Edge Agent CI on main](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jqime/edge-sec-agent/actions/workflows/ci.yml)
 
-Edge Security Agent helps an operator monitor **one Linux host** and recover its local history.
+When an ARM64 node stops reporting, can you tell a stalled worker from an unavailable database? Can you recover the last sample without overwriting the original?
+
+[Run the five-minute demo](docs/presentation_guide.md) on Linux with [four synthetic events](tests/cowrie.jsonl). The Spanish CLI reports the evidence behind each count.
+
+```text
+fallos: 2 (cowrie.login.failed) 192.0.2.4=2
+accesos: 1 (cowrie.login.success) 198.51.100.7=1
+Sin evidencia suficiente para responder.
+```
+
+Edge Security Agent monitors **one Linux host** and records its local history.
 It collects SSH failure counts, listening TCP ports, CPU temperature and memory use.
 A Python CLI records samples in SQLite. A Flask API exposes health checks and Prometheus metrics.
 
@@ -24,6 +34,8 @@ flowchart TD
     CLI -->|Save report| Reports["Text or HTML"]
     DB --> Backup["Hourly backup"]
     Reports --> Backup
+    Cowrie["Untrusted decoy log"] --> Filter["Allowlisted fields"] --> Local["Local analysis CLI"]
+    Local -->|Question only| Model["Optional loopback classifier"]
 ```
 
 All agent components share one host and its storage. The API and CLI read Linux
@@ -45,7 +57,7 @@ with `venv`. The example uses a temporary data directory and a loopback listener
 It reads signals from the host where you run it.
 
 ```bash
-git clone --branch stable https://github.com/jqime/edge-sec-agent.git
+git clone --branch main https://github.com/jqime/edge-sec-agent.git
 cd edge-sec-agent
 python3 -m venv venv
 venv/bin/python -m pip install -r requirements.txt
@@ -82,12 +94,14 @@ daily averages over seven days without adding another measurement.
 
 ## Install on ARM64
 
+Use [systemd/](systemd/) for active units and [scripts/health_check.sh](scripts/health_check.sh) for read-only probes. The [legacy directory](legacy/) preserves older deployments for reference. Its root-based unit and historical health script do not describe the current service.
+
 The native installer targets Debian or DietPi with a running systemd, Git, trusted
 CA certificates and access to Git and package repositories. It checks for at least
 450,000 KiB of RAM and 2 GiB free on the target filesystem. These are installation
 thresholds. Allow additional space for reports, backups and recovery copies.
 
-Clone `stable` as shown in [Quick start](#quick-start) and preview the installation
+The quick start tracks main. For production wait for a reviewed promotion. Use a fresh administrator-controlled clone of the promoted `stable` and preview the installation
 from the repository root. This example assumes the host already has a network
 policy and leaves firewall management to the operator.
 
@@ -101,7 +115,7 @@ remote channel again when you apply it. On a new node, run the following as an
 administrator only when ready to create the account, install packages and start services.
 
 ```bash
-sudo ./install.sh --channel stable --without-firewall
+sudo env EDGE_EXPECTED_SHA="$(git rev-parse HEAD)" ./install.sh --channel stable --without-firewall
 systemctl is-active edge-sec-agent edge-sec-agent-health.timer edge-sec-agent-backup.timer edge-sec-agent-sample.timer
 curl -fsS --max-time 10 http://127.0.0.1:5000/readyz
 systemctl list-timers --all 'edge-sec-agent-*'
@@ -116,6 +130,15 @@ The core service requires no application token. The installer writes
 `/opt/edge-sec-agent/config/edge-sec-agent.env` on first use and preserves
 existing configuration. Repeating the installer requires a clean checkout at
 the selected revision. [Setup and operator inputs](docs/SETUP.md)
+
+## Operating profiles
+
+| Profile | Acceptance evidence |
+|---|---|
+| Intermittent | Check each powered session separately. Verify automatic startup, time sync, samples, readable backups and health after connectivity returns. Record planned shutdowns and investigate unexplained gaps. |
+| Continuous | Observe the same boot, service and revision for at least 24 hours. Track resources, storage, failed jobs and gaps. **Pending on hardware.** |
+
+Shut Linux down before disconnecting power. Losing the router can interrupt remote access while sampling continues locally. Keep backups off the card and schedule maintenance only with reliable power. See [operating checks and power loss](docs/OPERATIONS.md#perfiles-de-funcionamiento).
 
 ## Health and observability
 
@@ -139,7 +162,7 @@ publishes aggregate counters without granting the API access to the journal.
 The [API reference](docs/api_spec.yaml) also covers the dashboard, Cowrie summary,
 model listing and report requests. `GET /v1/models` advertises `sec-agent`.
 `POST /ask` and `POST /v1/chat/completions` trigger the CLI and return one JSON
-response. A regular report request writes a sample and a text file.
+response. The question is accepted for compatibility and does not change the report. Request bodies are limited to 64 KiB. A regular report request writes a sample and a text file.
 The separate [experimental RAG CLI](docs/RAG.md) handles natural-language
 queries about Cowrie events.
 
@@ -188,7 +211,7 @@ of Ollama. Changed requirements trigger a separate virtual environment. On failu
 the updater attempts to restore the previous checkout and Python environment. Review the [acceptance probe and timer settings](docs/OPERATIONS.md#actualización-automática-segura-opt-in)
 before enabling unattended updates.
 
-These instructions describe the `stable` branch. The [v1.3.0 release](https://github.com/jqime/edge-sec-agent/releases/tag/v1.3.0)
+Version 1.5.0 requires a [trusted migration](docs/OPERATIONS.md#integridad-de-la-instalación) for older layouts. Never run privileged scripts from service-writable paths. The [v1.3.0 release](https://github.com/jqime/edge-sec-agent/releases/tag/v1.3.0)
 predates the cooperative maintenance lock and staged restore. Match recovery
 instructions to the installed commit.
 
@@ -198,6 +221,7 @@ These records describe specific tests and maintenance windows. Check the running
 
 | Environment | Evidence |
 |---|---|
+| Orange Pi Zero 3 · 21 Dec 2026 · 1.4.2 | Snapshot at 21:21 UTC. 274 MiB used of 3919 MiB system memory, 32.1 °C CPU, no swap. These are host observations, not process peaks. |
 | Debian 13 ARM64 under QEMU · 13 Dec 2026 | Installed `77d64a8` twice without the firewall. An injected HTTP 503 exercised rollback to `2a0c6bd`. Recovery tests used synthetic data. |
 | Orange Pi Zero 3 · 14 Dec 2026 | The agent on DietPi moved from `2a0c6bd` to [`3b49d31`](https://github.com/jqime/edge-sec-agent/commit/3b49d31f6f4f2747bdaa8fda38c4880b81a867cc). Backup checks passed. Saved rows and reports matched after startup. Health and backup timers were active. Automatic updates were disabled. |
 | Follow-up · 14 Dec 2026 | [Promotion #34](https://github.com/jqime/edge-sec-agent/pull/34) brought documentation and test changes to `a4dcb3e`. The PR records 95 passing tests in an isolated checkout on the board. |

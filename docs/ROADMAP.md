@@ -15,14 +15,14 @@ El alcance operativo actual es un único nodo.
 
 ## En curso
 
-Sin tareas en curso confirmadas en el registro consultado el 14 de diciembre
-de 2026.
+- [Validación operativa y promoción independiente](CONTINUITY.md) de los cambios en permisos y análisis local.
 
 ## Validaciones pendientes
 
 | Objetivo | Evidencia que falta |
 |---|---|
-| Disponibilidad del nodo | 24 horas continuas de muestras con huecos y reinicios identificados. |
+| Uso intermitente | Confirmar en la versión instalada los [criterios por encendido](OPERATIONS.md#perfiles-de-funcionamiento) y documentar las desconexiones previstas. |
+| Funcionamiento 24/7 | Prueba de 24 horas consecutivas no realizada. Pendiente para acreditar este perfil. |
 | Recuperación tras pérdida de alimentación | Ensayo en un sistema desechable y cotejo de datos tras el arranque. |
 | Actualización por temporizador | Ejecución programada en un entorno de ensayo con validación de la reversión. |
 | Integraciones opcionales | Entrega real de Telegram y consulta completa con recuperación vectorial en la instalación evaluada. |
